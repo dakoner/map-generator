@@ -7,49 +7,43 @@ A procedural dungeon generator with an interactive mini-game built using Python 
 - **Procedural Dungeon Generation**: Creates random dungeons with rooms connected by corridors
 - **Interactive Gameplay**: Control a player character to explore the generated dungeons
 - **Intelligent Monsters**: AI-controlled monsters that roam their rooms and chase players
+- **Combat System**: Strategic turn-based combat with health, damage, and adjacency rules
+- **Health Potions**: Find health potions to restore HP during your adventure
 - **Real-time Generation**: Press 'R' to generate new dungeons on the fly
-- **Visual Interface**: Clean pygame-based graphics with themes and minimap
+- **Visual Interface**: Clean pygame-based graphics with multiple themes
 - **Collectible System**: Find treasures scattered throughout the dungeon
-- **Health System**: Take damage from monsters and try to survive
 
 ## Installation
 
-1. Make sure you have Python 3.12+ installed
-2. Install the required dependencies:
+1. Make sure you have Python 3.13+ installed
+2. Install uv (if not already installed):
    ```bash
-   pip install -r requirements.txt
+   pip install uv
+   ```
+3. Install the project dependencies:
+   ```bash
+   uv sync
    ```
 
 ## Usage
 
-### Basic Game (no monsters)
+Run the dungeon generator game:
 ```bash
-python game.py
+uv run python monster_game.py
 ```
 
-### Enhanced Game (with themes and collectibles)
+Alternatively, activate the virtual environment and run directly:
 ```bash
-python enhanced_game.py
-```
-
-### Monster Game (full features with AI monsters and combat)
-```bash
+uv shell
 python monster_game.py
-```
-
-### Text-based Demos
-```bash
-python test_generator.py    # Basic dungeon generation
-python test_monsters.py     # Monster AI behavior demonstration
-python test_combat.py       # Combat system simulation
 ```
 
 ## Controls
 
 - **WASD** or **Arrow Keys**: Move the player character
-- **SPACEBAR then direction**: Attack in the specified direction
+- **F**: Attack adjacent monsters (auto-targets single monster, use arrow keys for direction if multiple)
 - **R**: Generate a new random dungeon
-- **T**: Change visual theme (enhanced versions)
+- **T**: Change visual theme
 - **ESC**: Quit the game
 
 ## Game Elements
@@ -59,6 +53,7 @@ python test_combat.py       # Combat system simulation
 - **Brown tiles**: Doors (walkable)
 - **Blue circle with red border**: Player character
 - **Golden circles**: Collectible treasures
+- **Red plus signs**: Health potions (restore 20-40 HP)
 - **Colored squares**: Monsters (different colors for different types)
   - **Green**: Goblins
   - **Dark Red**: Orcs
@@ -80,10 +75,11 @@ python test_combat.py       # Combat system simulation
 
 ### Combat System
 - Monsters deal 8-15 damage with 70% hit chance when adjacent to player
-- Player deals 12-20 damage with 80% hit chance when attacking
+- Player deals 10-20 damage with 80% hit chance when attacking with F key
 - Player starts with 100 health, monsters start with 25 health each
+- Combat only works when player and monster are adjacent (no overlapping)
 - Attack cooldowns prevent rapid-fire attacks
-- Visual indicators show attack mode and cooldowns
+- Health potions provide 20-40 HP healing when collected
 
 ## How It Works
 
@@ -91,9 +87,9 @@ python test_combat.py       # Combat system simulation
 
 1. **Room Placement**: Randomly places rectangular rooms without overlapping
 2. **Corridor Creation**: Connects all rooms using L-shaped corridors
-3. **Door Addition**: Places doors at room entrances for visual appeal
-4. **Monster Spawning**: Places monsters in rooms based on density setting
-5. **Collectible Placement**: Distributes treasures avoiding player/monster spawn points
+3. **Monster Spawning**: Places monsters in rooms based on density setting
+4. **Collectible Placement**: Distributes treasures and health potions throughout rooms
+5. **Theme Application**: Applies visual styling based on selected theme
 
 ### Monster AI System
 
@@ -113,13 +109,11 @@ The AI uses a simple but effective behavior system:
 
 ## Code Structure
 
-- `dungeon_generator.py`: Core dungeon generation and Monster AI class
-- `game.py`: Basic pygame implementation (no monsters)
-- `enhanced_game.py`: Advanced version with themes and collectibles
-- `monster_game.py`: Full-featured game with monsters and combat
-- `test_generator.py`: Text-based dungeon visualization
-- `test_monsters.py`: Monster AI behavior demonstration
-- `requirements.txt`: Python dependencies
+- `dungeon_generator.py`: Core dungeon generation and Monster AI classes
+- `monster_game.py`: Complete game implementation with all features
+- `tests/`: Test files for validation and debugging
+- `docs/`: Documentation and implementation notes
+- `pyproject.toml`: Project configuration and dependencies
 
 ## Customization
 
@@ -132,37 +126,26 @@ You can modify various parameters in the code:
 - Monster density: Change `monster_density` (0.0 to 1.0)
 
 ### Visual Settings
-- Tile size: Change `tile_size` for larger/smaller visual tiles
-- Colors: Modify color constants in the game classes
-- Themes: Add new theme dictionaries
+- Tile size: Change `TILE_SIZE` for larger/smaller visual tiles
+- Colors: Modify theme dictionaries in the game class
+- Themes: Add new theme configurations with different color schemes
 
 ### Gameplay Mechanics
-- Monster damage: Adjust damage values in collision detection
-- Player health: Modify `max_health` and starting health
-- Monster movement speed: Change cooldown ranges
-- Treasure count: Adjust treasure generation parameters
+- Monster damage: Adjust damage ranges in monster attack methods
+- Player health: Modify starting health and maximum health values
+- Monster movement speed: Change cooldown ranges in AI update methods
+- Health potion healing: Adjust healing amounts in collectible system
+- Combat hit chances: Modify probability values for attacks
 
-## Game Types
+## Game Features
 
-### 1. Basic Game (`game.py`)
-- Simple player movement
-- Basic dungeon visualization
-- No monsters or complex features
-- Good for understanding the core mechanics
-
-### 2. Enhanced Game (`enhanced_game.py`)
-- Multiple visual themes
-- Collectible treasure system
-- Minimap display
-- Enhanced UI and statistics
-- No monsters (peaceful exploration)
-
-### 3. Monster Game (`monster_game.py`)
-- Complete feature set
-- AI-controlled monsters with room-based behavior
-- Health and combat system
-- Victory/defeat conditions
-- Advanced monster AI with aggression states
+The dungeon generator includes a complete tactical combat system with:
+- **Strategic Movement**: Position yourself to avoid being surrounded by monsters
+- **Adjacency-Based Combat**: You can only attack monsters in adjacent cells
+- **Health Management**: Use health potions strategically to survive encounters
+- **Monster AI**: Each monster type has unique behavior patterns
+- **Visual Themes**: Multiple color schemes for different dungeon atmospheres
+- **Procedural Generation**: Every playthrough offers a unique dungeon layout
 
 ## Educational Value
 
@@ -176,30 +159,46 @@ This project demonstrates:
 
 ## Example Gameplay
 
-When you run the monster game, you'll see:
+When you run the game, you'll see:
 1. A randomly generated dungeon with interconnected rooms
 2. Monsters (colored squares) patrolling their assigned rooms
-3. Golden treasures scattered throughout the dungeon
+3. Golden treasures and red health potions scattered throughout
 4. Your player character (blue circle) that you control
-5. A minimap showing the overall layout
-6. Health bar and statistics
+5. Health bar and game statistics in the UI
+6. Theme-based visual styling
 
 **Strategy Tips:**
 - Plan your route to avoid monster rooms when possible
 - Monsters only chase you within their own room
 - Use doorways to escape aggressive monsters
-- Collect all treasures to win the game
-- Monitor your health - touching monsters deals damage!
+- Collect health potions before engaging in combat
+- Use the F key to attack when adjacent to monsters
+- Monitor your health - death ends the game!
+
+## Testing
+
+Run the test suite to validate game mechanics:
+```bash
+uv run python -m pytest tests/
+```
+
+The tests cover:
+- Dungeon generation algorithms
+- Monster AI behavior
+- Combat system mechanics
+- Health potion functionality
+- Player movement and positioning
 
 ## Potential Extensions
 
 The project could be extended with:
-- Different monster types with unique behaviors
-- Weapons and combat mechanics
-- Multiple dungeon levels with increasing difficulty
-- Save/load functionality
-- Multiplayer capabilities
-- Sound effects and music
-- More sophisticated graphics and animations
-- Different dungeon themes (cave systems, castles, etc.)
-- Boss monsters and special rooms
+- **Advanced Combat**: Weapons, armor, and special abilities
+- **Multiple Levels**: Stairs leading to deeper dungeon floors
+- **Character Progression**: Experience points and leveling system
+- **Save/Load System**: Persistent game progress
+- **Sound Design**: Audio effects and background music
+- **Enhanced Graphics**: Sprite animations and particle effects
+- **Dungeon Varieties**: Different themes (caves, castles, crypts)
+- **Boss Encounters**: Special rooms with powerful enemies
+- **Inventory System**: Equipment and item management
+- **Multiplayer Mode**: Cooperative or competitive gameplay
