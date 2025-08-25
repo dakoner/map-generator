@@ -7,7 +7,16 @@ Features: Monsters that roam rooms and chase players
 import pygame
 import sys
 import random
+import os
 from dungeon_generator import DungeonGenerator, Monster
+
+# Try to import py_aseprite, fall back to None if not available
+try:
+    import aseprite
+    ASEPRITE_AVAILABLE = True
+except ImportError:
+    ASEPRITE_AVAILABLE = False
+    aseprite = None
 
 
 class Collectible:
@@ -189,12 +198,25 @@ class MonsterDungeonGame:
     def __init__(self, width: int = 60, height: int = 40):
         pygame.init()
         
-        # Game settings
-        self.map_width = width
-        self.map_height = height
-        self.tile_size = 16
-        self.screen_width = self.map_width * self.tile_size
-        self.screen_height = self.map_height * self.tile_size + 180  # More space for UI
+        # Get display info for fullscreen
+        display_info = pygame.display.Info()
+        self.screen_width = display_info.current_w
+        self.screen_height = display_info.current_h
+        
+        # Game settings - 24x24 tiles
+        self.tile_size = 24
+        
+        # Calculate map dimensions to fit screen
+        # Reserve space for UI at bottom
+        ui_height = 120
+        available_height = self.screen_height - ui_height
+        
+        self.map_width = self.screen_width // self.tile_size
+        self.map_height = available_height // self.tile_size
+        
+        # Ensure minimum size
+        self.map_width = max(40, self.map_width)
+        self.map_height = max(30, self.map_height)
         
         # Monster colors by type
         self.monster_colors = {
@@ -247,15 +269,18 @@ class MonsterDungeonGame:
         self.current_theme = "classic"
         self.colors = self.themes[self.current_theme]
         
-        # Initialize pygame
-        self.screen = pygame.display.set_mode((self.screen_width, self.screen_height))
+        # Initialize pygame - fullscreen mode
+        self.screen = pygame.display.set_mode((self.screen_width, self.screen_height), pygame.FULLSCREEN)
         pygame.display.set_caption("Dungeon Explorer with Monsters")
         self.clock = pygame.time.Clock()
         self.font = pygame.font.Font(None, 20)
         self.title_font = pygame.font.Font(None, 24)
         
+        # Load sprites
+        self.load_sprites()
+        
         # Game objects
-        self.dungeon_generator = DungeonGenerator(width, height)
+        self.dungeon_generator = DungeonGenerator(self.map_width, self.map_height)
         self.dungeon_map = None
         self.player = None
         self.monsters = []
@@ -267,6 +292,40 @@ class MonsterDungeonGame:
         
         # Generate initial dungeon
         self.generate_new_dungeon()
+    
+    def load_sprites(self):
+        """Load sprites from PNG files (Aseprite files can be used as source but we load PNG exports)"""
+        self.sprites = {}
+        
+        # Sprite files to load (matching actual filenames in assets/sprites/)
+        sprite_files = {
+            'player': 'soldier',  # Use soldier.png for player
+            'monster': 'orc'      # Use orc.png for all monsters
+        }
+        
+        for sprite_name, file_name in sprite_files.items():
+            sprite_surface = None
+            
+            # Load PNG files
+            png_path = f"assets/sprites/{file_name}.png"
+            if os.path.exists(png_path):
+                try:
+                    sprite_surface = pygame.image.load(png_path)
+                    print(f"Loaded sprite: {png_path}")
+                except Exception as e:
+                    print(f"Failed to load {png_path}: {e}")
+            else:
+                print(f"Sprite file not found: {png_path}")
+            
+            # Scale sprite to tile size if loaded
+            if sprite_surface is not None:
+                self.sprites[sprite_name] = pygame.transform.scale(
+                    sprite_surface, (self.tile_size, self.tile_size)
+                )
+                print(f"Scaled {sprite_name} sprite to {self.tile_size}x{self.tile_size}")
+            else:
+                print(f"Warning: Could not load sprite for {sprite_name}, will use fallback shapes")
+                self.sprites[sprite_name] = None
     
     def generate_new_dungeon(self):
         """Generate a new dungeon with monsters and collectibles"""
@@ -608,62 +667,70 @@ class MonsterDungeonGame:
             if monster.is_dead:
                 continue
                 
-            monster_rect = pygame.Rect(
-                monster.x * self.tile_size + 2,
-                monster.y * self.tile_size + 2,
-                self.tile_size - 4,
-                self.tile_size - 4
-            )
-            monster_color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
-            pygame.draw.rect(self.screen, monster_color, monster_rect)
-            pygame.draw.rect(self.screen, (0, 0, 0), monster_rect, 2)
+            monster_x = monster.x * self.tile_size
+            monster_y = monster.y * self.tile_size
+            
+            # Use sprite if available, otherwise fallback to colored rectangle
+            if self.sprites.get('monster') is not None:
+                self.screen.blit(self.sprites['monster'], (monster_x, monster_y))
+            else:
+                # Fallback to original rectangle drawing
+                monster_rect = pygame.Rect(
+                    monster_x + 2, monster_y + 2,
+                    self.tile_size - 4, self.tile_size - 4
+                )
+                monster_color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
+                pygame.draw.rect(self.screen, monster_color, monster_rect)
+                pygame.draw.rect(self.screen, (0, 0, 0), monster_rect, 2)
             
             # Draw aggression indicator
             if monster.aggressive:
-                indicator_rect = pygame.Rect(
-                    monster.x * self.tile_size,
-                    monster.y * self.tile_size,
-                    4, 4
-                )
+                indicator_rect = pygame.Rect(monster_x, monster_y, 4, 4)
                 pygame.draw.rect(self.screen, (255, 0, 0), indicator_rect)
             
             # Draw health bar for monsters
             if monster.hit_points < monster.max_hit_points:
                 health_width = int((self.tile_size - 4) * (monster.hit_points / monster.max_hit_points))
                 health_rect = pygame.Rect(
-                    monster.x * self.tile_size + 2,
-                    monster.y * self.tile_size - 3,
-                    health_width,
-                    2
+                    monster_x + 2, monster_y - 3,
+                    health_width, 2
                 )
                 bg_rect = pygame.Rect(
-                    monster.x * self.tile_size + 2,
-                    monster.y * self.tile_size - 3,
-                    self.tile_size - 4,
-                    2
+                    monster_x + 2, monster_y - 3,
+                    self.tile_size - 4, 2
                 )
                 pygame.draw.rect(self.screen, (100, 100, 100), bg_rect)
                 pygame.draw.rect(self.screen, (255, 0, 0), health_rect)
         
         # Draw player
         if self.player.is_alive():
-            player_rect = pygame.Rect(
-                self.player.x * self.tile_size + 2,
-                self.player.y * self.tile_size + 2,
-                self.tile_size - 4,
-                self.tile_size - 4
-            )
-            pygame.draw.ellipse(self.screen, self.colors["player"], player_rect)
+            player_x = self.player.x * self.tile_size
+            player_y = self.player.y * self.tile_size
             
-            # Change border color if waiting for direction input
-            border_color = (255, 255, 0) if self.waiting_for_direction else self.colors["player_border"]
-            pygame.draw.ellipse(self.screen, border_color, player_rect, 2)
+            # Use sprite if available, otherwise fallback to circle
+            if self.sprites.get('player') is not None:
+                self.screen.blit(self.sprites['player'], (player_x, player_y))
+                
+                # Draw border if waiting for direction input
+                if self.waiting_for_direction:
+                    pygame.draw.rect(self.screen, (255, 255, 0), 
+                                   (player_x, player_y, self.tile_size, self.tile_size), 2)
+            else:
+                # Fallback to original circle drawing
+                player_rect = pygame.Rect(
+                    player_x + 2, player_y + 2,
+                    self.tile_size - 4, self.tile_size - 4
+                )
+                pygame.draw.ellipse(self.screen, self.colors["player"], player_rect)
+                
+                # Change border color if waiting for direction input
+                border_color = (255, 255, 0) if self.waiting_for_direction else self.colors["player_border"]
+                pygame.draw.ellipse(self.screen, border_color, player_rect, 2)
             
             # Draw attack cooldown indicator
             if self.player.attack_cooldown > 0:
                 cooldown_rect = pygame.Rect(
-                    self.player.x * self.tile_size + self.tile_size - 4,
-                    self.player.y * self.tile_size,
+                    player_x + self.tile_size - 4, player_y,
                     3, 3
                 )
                 pygame.draw.rect(self.screen, (255, 165, 0), cooldown_rect)
