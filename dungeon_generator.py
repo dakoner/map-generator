@@ -172,6 +172,11 @@ class Room:
         if other_room not in self.connections:
             self.connections.append(other_room)
             other_room.connections.append(self)
+    
+    def contains_position(self, x: int, y: int) -> bool:
+        """Check if the given position is inside this room"""
+        return (self.x <= x < self.x + self.width and 
+                self.y <= y < self.y + self.height)
 
 
 class DungeonGenerator:
@@ -490,39 +495,37 @@ class DungeonGenerator:
                 return room
         return None
     
-    def spawn_monsters(self, monster_density: float = 0.5) -> List[Monster]:
-        """Spawn monsters in rooms"""
+    def spawn_monsters(self, monster_density: float = 0.5, player_pos: Tuple[int, int] = None) -> List[Monster]:
+        """Spawn monsters in rooms (at most one per room, excluding player's starting room)"""
         monsters = []
         
+        # Find the room containing the player if player position is provided
+        player_room = None
+        if player_pos:
+            player_room = self.get_room_containing_position(player_pos[0], player_pos[1])
+        
         for room in self.rooms:
-            # Calculate how many monsters to spawn in this room
-            room_area = room.width * room.height
-            max_monsters = max(1, int(room_area * monster_density / 10))
-            num_monsters = random.randint(0, max_monsters)
-            
-            for _ in range(num_monsters):
+            # Skip the room containing the player
+            if player_room and room == player_room:
+                continue
+                
+            # Only spawn one monster per room maximum
+            # Use random chance to determine if this room gets a monster
+            if random.random() < monster_density:
                 # Find a random position in the room
                 for attempt in range(20):  # Try up to 20 times
                     monster_x = random.randint(room.x + 1, room.x + room.width - 2)
                     monster_y = random.randint(room.y + 1, room.y + room.height - 2)
                     
-                    # Make sure position is valid and not occupied
+                    # Make sure position is valid
                     if self.is_walkable(monster_x, monster_y):
-                        # Check if position is already occupied by another monster
-                        occupied = False
-                        for existing_monster in monsters:
-                            if existing_monster.x == monster_x and existing_monster.y == monster_y:
-                                occupied = True
-                                break
+                        # Choose monster type
+                        monster_types = ["goblin", "orc", "skeleton", "spider"]
+                        monster_type = random.choice(monster_types)
                         
-                        if not occupied:
-                            # Choose monster type
-                            monster_types = ["goblin", "orc", "skeleton", "spider"]
-                            monster_type = random.choice(monster_types)
-                            
-                            monster = Monster(monster_x, monster_y, room, monster_type)
-                            monsters.append(monster)
-                            break
+                        monster = Monster(monster_x, monster_y, room, monster_type)
+                        monsters.append(monster)
+                        break  # Only one monster per room
         
         return monsters
     

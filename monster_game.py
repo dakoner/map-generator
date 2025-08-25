@@ -21,11 +21,13 @@ except ImportError:
 
 class LevelData:
     """Stores data for a specific dungeon level"""
-    def __init__(self, level_number, dungeon_map, monsters, collectibles, visited_cells=None, last_seen=None):
+    def __init__(self, level_number, dungeon_map, monsters, collectibles, 
+                 player_start_pos=None, visited_cells=None, last_seen=None):
         self.level_number = level_number
         self.dungeon_map = dungeon_map
         self.monsters = monsters
         self.collectibles = collectibles
+        self.player_start_pos = player_start_pos
         self.visited_cells = visited_cells if visited_cells is not None else set()
         self.last_seen = last_seen if last_seen is not None else {}
 
@@ -60,8 +62,30 @@ class LevelManager:
             has_up_stairs=has_up_stairs
         )
         
-        # Spawn monsters
-        monsters = dungeon_generator.spawn_monsters(monster_density=0.7)
+        # Get player starting position for this level
+        if level_number == 1:
+            # For first level, get a random floor position
+            player_x, player_y = dungeon_generator.get_random_floor_position()
+        else:
+            # For other levels, player starts at up stairs
+            player_x, player_y = None, None
+            for y in range(self.map_height):
+                for x in range(self.map_width):
+                    if dungeon_generator.dungeon_map[y, x] == dungeon_generator.STAIRS_UP:
+                        player_x, player_y = x, y
+                        break
+                if player_x is not None:
+                    break
+            
+            # Fallback to random position if no stairs found
+            if player_x is None or player_y is None:
+                player_x, player_y = dungeon_generator.get_random_floor_position()
+        
+        # Spawn monsters (excluding player's starting room)
+        monsters = dungeon_generator.spawn_monsters(
+            monster_density=0.3, 
+            player_pos=(player_x, player_y)
+        )
         
         # Generate collectibles
         collectibles = []
@@ -100,8 +124,14 @@ class LevelManager:
                     collectibles.append(Collectible(x, y, "health_potion"))
                     break
         
-        # Store the level
-        self.levels[level_number] = LevelData(level_number, dungeon_generator, monsters, collectibles)
+        # Store the level with player starting position
+        self.levels[level_number] = LevelData(
+            level_number, 
+            dungeon_generator, 
+            monsters, 
+            collectibles,
+            player_start_pos=(player_x, player_y)
+        )
         
     def change_level(self, direction, player_pos):
         """Change to a different level. Returns new player position or None if invalid"""
@@ -169,8 +199,8 @@ class EnhancedPlayer:
         self.prev_y = y
         self.treasures_collected = 0
         self.steps_taken = 0
-        self.health = 100
-        self.max_health = 100
+        self.health = 1000
+        self.max_health = 1000
         self.attack_mode = False
         self.attack_cooldown = 0
     
@@ -463,8 +493,13 @@ class MonsterDungeonGame:
         """Initialize the first level and place player"""
         level_data = self.level_manager.get_current_level_data()
         
-        # Place player at random floor position
-        player_x, player_y = level_data.dungeon_map.get_random_floor_position()
+        # Use the player starting position determined during level creation
+        if level_data.player_start_pos:
+            player_x, player_y = level_data.player_start_pos
+        else:
+            # Fallback to random position
+            player_x, player_y = level_data.dungeon_map.get_random_floor_position()
+            
         self.player = EnhancedPlayer(player_x, player_y)
         
         # Update fog of war for initial position
