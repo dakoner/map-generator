@@ -1,0 +1,795 @@
+#!/usr/bin/env python3
+"""
+Dungeon Explorer with Monsters
+Features: Monsters that roam rooms and chase players
+"""
+
+import pygame
+import sys
+import random
+from dungeon_generator import DungeonGenerator, Monster
+
+
+class Collectible:
+    """Represents collectible items in the dungeon"""
+    def __init__(self, x, y, item_type="treasure"):
+        self.x = x
+        self.y = y
+        self.item_type = item_type
+        self.collected = False
+
+
+class EnhancedPlayer:
+    """Enhanced player with inventory, stats, and combat abilities"""
+    
+    def __init__(self, x: int, y: int):
+        self.x = x
+        self.y = y
+        self.prev_x = x
+        self.prev_y = y
+        self.treasures_collected = 0
+        self.steps_taken = 0
+        self.health = 100
+        self.max_health = 100
+        self.attack_mode = False
+        self.attack_cooldown = 0
+    
+    def move(self, dx: int, dy: int, dungeon_map, monsters=None):
+        """Move player if the destination is walkable and not occupied by a monster"""
+        new_x = self.x + dx
+        new_y = self.y + dy
+        
+        if dungeon_map.is_walkable(new_x, new_y):
+            # Check if position is occupied by a living monster
+            if monsters:
+                for monster in monsters:
+                    if not monster.is_dead and monster.x == new_x and monster.y == new_y:
+                        return False  # Can't move into monster
+            
+            self.prev_x = self.x
+            self.prev_y = self.y
+            self.x = new_x
+            self.y = new_y
+            self.steps_taken += 1
+            return True
+        return False
+    
+    def take_damage(self, damage: int):
+        """Take damage from monsters"""
+        self.health = max(0, self.health - damage)
+    
+    def heal(self, amount: int) -> int:
+        """Heal the player and return actual amount healed"""
+        old_health = self.health
+        self.health = min(self.max_health, self.health + amount)
+        actual_healed = self.health - old_health
+        return actual_healed
+    
+    def is_alive(self) -> bool:
+        """Check if player is still alive"""
+        return self.health > 0
+    
+    def can_attack(self) -> bool:
+        """Check if player can attack (not on cooldown)"""
+        return self.attack_cooldown <= 0
+    
+    def get_adjacent_monsters(self, monsters) -> list:
+        """Get list of adjacent monsters with their directions"""
+        adjacent = []
+        for monster in monsters:
+            if monster.is_dead:
+                continue
+            
+            dx = monster.x - self.x
+            dy = monster.y - self.y
+            
+            # Check if monster is adjacent (within 1 cell, not overlapping)
+            if abs(dx) <= 1 and abs(dy) <= 1 and (abs(dx) + abs(dy)) > 0:
+                # Normalize direction for clarity
+                dir_x = 1 if dx > 0 else (-1 if dx < 0 else 0)
+                dir_y = 1 if dy > 0 else (-1 if dy < 0 else 0)
+                adjacent.append((monster, dir_x, dir_y))
+        
+        return adjacent
+
+    def start_attack_mode(self):
+        """Enter attack mode - next direction input will be an attack"""
+        if self.can_attack():
+            self.attack_mode = True
+    
+    def immediate_attack(self, monsters) -> tuple:
+        """Immediate attack - auto-target single adjacent monster or prompt for direction"""
+        if not self.can_attack():
+            return (None, 0, False, "on_cooldown")
+        
+        adjacent_monsters = self.get_adjacent_monsters(monsters)
+        
+        if len(adjacent_monsters) == 0:
+            return (None, 0, False, "no_targets")
+        elif len(adjacent_monsters) == 1:
+            # Auto-attack the single adjacent monster
+            monster, dir_x, dir_y = adjacent_monsters[0]
+            return self._perform_attack(dir_x, dir_y, monsters)
+        else:
+            # Multiple adjacent monsters - need direction input
+            return (None, 0, False, "multiple_targets")
+    
+    def _perform_attack(self, dx: int, dy: int, monsters) -> tuple:
+        """Internal method to perform the actual attack"""
+        self.attack_cooldown = 20  # 20 frame cooldown
+        
+        target_x = self.x + dx
+        target_y = self.y + dy
+        
+        # Find monster at target position (adjacent, not overlapping)
+        target_monster = None
+        for monster in monsters:
+            if monster.x == target_x and monster.y == target_y and not monster.is_dead:
+                # Verify the monster is actually adjacent (within 1 cell)
+                distance_x = abs(monster.x - self.x)
+                distance_y = abs(monster.y - self.y)
+                
+                if distance_x <= 1 and distance_y <= 1 and (distance_x + distance_y) > 0:
+                    target_monster = monster
+                    break
+        
+        if target_monster:
+            # 80% hit chance for player
+            if random.random() < 0.8:
+                damage = random.randint(12, 20)  # 12-20 damage
+                monster_killed = target_monster.take_damage(damage)
+                return (target_monster, damage, monster_killed, "hit")
+            else:
+                return (target_monster, 0, False, "miss")  # Miss
+        
+        return (None, 0, False, "no_target")  # No target
+
+    def attack(self, dx: int, dy: int, monsters) -> tuple:
+        """Attack in a direction. Returns (monster_hit, damage_dealt, monster_killed)"""
+        if not self.attack_mode or not self.can_attack():
+            return (None, 0, False)
+        
+        self.attack_mode = False
+        self.attack_cooldown = 20  # 20 frame cooldown
+        
+        target_x = self.x + dx
+        target_y = self.y + dy
+        
+        # Find monster at target position (adjacent, not overlapping)
+        target_monster = None
+        for monster in monsters:
+            if monster.x == target_x and monster.y == target_y and not monster.is_dead:
+                # Verify the monster is actually adjacent (within 1 cell)
+                distance_x = abs(monster.x - self.x)
+                distance_y = abs(monster.y - self.y)
+                
+                if distance_x <= 1 and distance_y <= 1 and (distance_x + distance_y) > 0:
+                    target_monster = monster
+                    break
+        
+        if target_monster:
+            # 80% hit chance for player
+            if random.random() < 0.8:
+                damage = random.randint(12, 20)  # 12-20 damage
+                monster_killed = target_monster.take_damage(damage)
+                return (target_monster, damage, monster_killed)
+            else:
+                return (target_monster, 0, False)  # Miss
+        
+        return (None, 0, False)  # No target
+    
+    def update(self):
+        """Update player state (cooldowns, etc.)"""
+        self.attack_cooldown = max(0, self.attack_cooldown - 1)
+
+
+class MonsterDungeonGame:
+    """Enhanced dungeon game with monsters"""
+    
+    def __init__(self, width: int = 60, height: int = 40):
+        pygame.init()
+        
+        # Game settings
+        self.map_width = width
+        self.map_height = height
+        self.tile_size = 16
+        self.screen_width = self.map_width * self.tile_size
+        self.screen_height = self.map_height * self.tile_size + 180  # More space for UI
+        
+        # Monster colors by type
+        self.monster_colors = {
+            "goblin": (34, 139, 34),      # Forest Green
+            "orc": (128, 0, 0),           # Dark Red
+            "skeleton": (211, 211, 211),  # Light Gray
+            "spider": (75, 0, 130),       # Indigo
+        }
+        
+        # Color themes
+        self.themes = {
+            "classic": {
+                "wall": (128, 128, 128),
+                "floor": (255, 255, 255),
+                "door": (139, 69, 19),
+                "player": (0, 100, 255),
+                "player_border": (255, 0, 0),
+                "treasure": (255, 215, 0),
+                "health_potion": (255, 20, 147),  # Deep Pink
+                "background": (0, 0, 0),
+                "health_bar": (255, 0, 0),
+                "health_bg": (100, 100, 100)
+            },
+            "cave": {
+                "wall": (101, 67, 33),
+                "floor": (205, 175, 149),
+                "door": (160, 82, 45),
+                "player": (50, 150, 50),
+                "player_border": (255, 255, 255),
+                "treasure": (255, 215, 0),
+                "health_potion": (255, 20, 147),  # Deep Pink
+                "background": (20, 20, 20),
+                "health_bar": (255, 100, 100),
+                "health_bg": (80, 60, 40)
+            },
+            "ice": {
+                "wall": (173, 216, 230),
+                "floor": (240, 248, 255),
+                "door": (100, 149, 237),
+                "player": (255, 20, 147),
+                "player_border": (0, 0, 139),
+                "treasure": (255, 215, 0),
+                "health_potion": (255, 20, 147),  # Deep Pink
+                "background": (25, 25, 112),
+                "health_bar": (255, 182, 193),
+                "health_bg": (70, 70, 140)
+            }
+        }
+        
+        self.current_theme = "classic"
+        self.colors = self.themes[self.current_theme]
+        
+        # Initialize pygame
+        self.screen = pygame.display.set_mode((self.screen_width, self.screen_height))
+        pygame.display.set_caption("Dungeon Explorer with Monsters")
+        self.clock = pygame.time.Clock()
+        self.font = pygame.font.Font(None, 20)
+        self.title_font = pygame.font.Font(None, 24)
+        
+        # Game objects
+        self.dungeon_generator = DungeonGenerator(width, height)
+        self.dungeon_map = None
+        self.player = None
+        self.monsters = []
+        self.collectibles = []
+        self.running = True
+        self.game_over = False
+        self.victory = False
+        self.waiting_for_direction = False  # For multi-target attack mode
+        
+        # Generate initial dungeon
+        self.generate_new_dungeon()
+    
+    def generate_new_dungeon(self):
+        """Generate a new dungeon with monsters and collectibles"""
+        self.dungeon_map = self.dungeon_generator.generate_dungeon()
+        player_x, player_y = self.dungeon_generator.get_random_floor_position()
+        self.player = EnhancedPlayer(player_x, player_y)
+        
+        # Spawn monsters
+        self.monsters = self.dungeon_generator.spawn_monsters(monster_density=0.7)
+        
+        # Generate collectibles (treasures)
+        self.collectibles.clear()
+        num_treasures = random.randint(4, 8)
+        
+        for _ in range(num_treasures):
+            # Try to place treasure in random floor positions
+            for attempt in range(30):
+                treasure_x, treasure_y = self.dungeon_generator.get_random_floor_position()
+                # Don't place treasure too close to player or monsters
+                too_close = False
+                if abs(treasure_x - player_x) <= 2 and abs(treasure_y - player_y) <= 2:
+                    too_close = True
+                
+                for monster in self.monsters:
+                    if abs(treasure_x - monster.x) <= 2 and abs(treasure_y - monster.y) <= 2:
+                        too_close = True
+                        break
+                
+                if not too_close:
+                    self.collectibles.append(Collectible(treasure_x, treasure_y, "treasure"))
+                    break
+        
+        # Generate health potions
+        num_potions = random.randint(2, 4)
+        
+        for _ in range(num_potions):
+            # Try to place health potion in random floor positions
+            for attempt in range(30):
+                potion_x, potion_y = self.dungeon_generator.get_random_floor_position()
+                # Don't place potion too close to player, monsters, or other collectibles
+                too_close = False
+                if abs(potion_x - player_x) <= 1 and abs(potion_y - player_y) <= 1:
+                    too_close = True
+                
+                for monster in self.monsters:
+                    if abs(potion_x - monster.x) <= 1 and abs(potion_y - monster.y) <= 1:
+                        too_close = True
+                        break
+                
+                for collectible in self.collectibles:
+                    if abs(potion_x - collectible.x) <= 1 and abs(potion_y - collectible.y) <= 1:
+                        too_close = True
+                        break
+                
+                if not too_close:
+                    self.collectibles.append(Collectible(potion_x, potion_y, "health_potion"))
+                    break
+        
+        self.game_over = False
+        self.victory = False
+    
+    def handle_events(self):
+        """Handle pygame events"""
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                self.running = False
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    self.running = False
+                elif event.key == pygame.K_r:
+                    self.generate_new_dungeon()
+                elif event.key == pygame.K_t:
+                    self.cycle_theme()
+                elif event.key == pygame.K_f and not self.game_over:
+                    # F key - immediate attack
+                    target_monster, damage, killed, status = self.player.immediate_attack(self.monsters)
+                    
+                    if status == "on_cooldown":
+                        print("Attack on cooldown!")
+                    elif status == "no_targets":
+                        print("No adjacent enemies to attack!")
+                    elif status == "multiple_targets":
+                        # Multiple targets - wait for direction input
+                        self.waiting_for_direction = True
+                        adjacent = self.player.get_adjacent_monsters(self.monsters)
+                        directions = []
+                        for monster, dx, dy in adjacent:
+                            dir_name = self._get_direction_name(dx, dy)
+                            directions.append(f"{dir_name}: {monster.monster_type}")
+                        print(f"Multiple targets! Choose direction: {', '.join(directions)}")
+                    elif status == "hit":
+                        if killed:
+                            print(f"You killed the {target_monster.monster_type}! Dealt {damage} damage.")
+                        else:
+                            print(f"You hit the {target_monster.monster_type} for {damage} damage! ({target_monster.hit_points}/{target_monster.max_hit_points} HP)")
+                    elif status == "miss":
+                        print(f"You missed the {target_monster.monster_type}!")
+                        
+                elif not self.game_over:
+                    # Handle movement or directional attack
+                    dx, dy = 0, 0
+                    if event.key == pygame.K_UP or event.key == pygame.K_w:
+                        dy = -1
+                    elif event.key == pygame.K_DOWN or event.key == pygame.K_s:
+                        dy = 1
+                    elif event.key == pygame.K_LEFT or event.key == pygame.K_a:
+                        dx = -1
+                    elif event.key == pygame.K_RIGHT or event.key == pygame.K_d:
+                        dx = 1
+                    
+                    if dx != 0 or dy != 0:
+                        if self.waiting_for_direction:
+                            # Directional attack after F key
+                            self.waiting_for_direction = False
+                            target_monster, damage, killed, status = self.player._perform_attack(dx, dy, self.monsters)
+                            
+                            if status == "hit":
+                                if killed:
+                                    print(f"You killed the {target_monster.monster_type}! Dealt {damage} damage.")
+                                else:
+                                    print(f"You hit the {target_monster.monster_type} for {damage} damage! ({target_monster.hit_points}/{target_monster.max_hit_points} HP)")
+                            elif status == "miss":
+                                print(f"You missed the {target_monster.monster_type}!")
+                            elif status == "no_target":
+                                print("No target in that direction!")
+                        else:
+                            # Normal movement
+                            if self.player.move(dx, dy, self.dungeon_generator, self.monsters):
+                                self.check_collectibles()
+    
+    def _get_direction_name(self, dx: int, dy: int) -> str:
+        """Convert direction vector to readable name"""
+        if dx == 0 and dy == -1:
+            return "Up"
+        elif dx == 0 and dy == 1:
+            return "Down"
+        elif dx == -1 and dy == 0:
+            return "Left"
+        elif dx == 1 and dy == 0:
+            return "Right"
+        elif dx == -1 and dy == -1:
+            return "Up-Left"
+        elif dx == 1 and dy == -1:
+            return "Up-Right"
+        elif dx == -1 and dy == 1:
+            return "Down-Left"
+        elif dx == 1 and dy == 1:
+            return "Down-Right"
+        else:
+            return "Unknown"
+    
+    def cycle_theme(self):
+        """Cycle through visual themes"""
+        theme_names = list(self.themes.keys())
+        current_index = theme_names.index(self.current_theme)
+        next_index = (current_index + 1) % len(theme_names)
+        self.current_theme = theme_names[next_index]
+        self.colors = self.themes[self.current_theme]
+        print(f"Switched to {self.current_theme} theme")
+    
+    def check_collectibles(self):
+        """Check if player collected any items"""
+        for collectible in self.collectibles:
+            if (not collectible.collected and 
+                collectible.x == self.player.x and 
+                collectible.y == self.player.y):
+                collectible.collected = True
+                
+                if collectible.item_type == "treasure":
+                    self.player.treasures_collected += 1
+                    print(f"Treasure collected! Total: {self.player.treasures_collected}")
+                    
+                    # Check for victory condition (only count treasures)
+                    treasure_count = sum(1 for c in self.collectibles if c.item_type == "treasure")
+                    if self.player.treasures_collected >= treasure_count:
+                        self.victory = True
+                        self.game_over = True
+                        print("Victory! All treasures collected!")
+                        
+                elif collectible.item_type == "health_potion":
+                    heal_amount = random.randint(20, 40)  # Heal 20-40 HP
+                    actual_healed = self.player.heal(heal_amount)
+                    if actual_healed > 0:
+                        print(f"Health potion used! Healed {actual_healed} HP. Health: {self.player.health}/{self.player.max_health}")
+                    else:
+                        print("Health potion used but you're already at full health!")
+    
+    def update_monsters(self):
+        """Update monster AI and handle combat"""
+        if self.game_over:
+            return
+        
+        player_room = self.dungeon_generator.get_room_containing_position(self.player.x, self.player.y)
+        
+        for monster in self.monsters:
+            if monster.is_dead:
+                continue
+                
+            # Update monster AI
+            monster.update_ai(self.player.x, self.player.y, player_room, self.dungeon_generator)
+            
+            # Check for monster attacks on player
+            hit, damage = monster.attack_player(self.player.x, self.player.y)
+            if hit:
+                self.player.take_damage(damage)
+                print(f"{monster.monster_type.title()} attacks you for {damage} damage! Health: {self.player.health}")
+                
+                if not self.player.is_alive():
+                    self.game_over = True
+                    print("Game Over! You were defeated by monsters!")
+        
+        # Update player state
+        self.player.update()
+    
+    def get_tile_color(self, tile_value: int) -> tuple:
+        """Get color for different tile types"""
+        if tile_value == self.dungeon_generator.WALL:
+            return self.colors["wall"]
+        elif tile_value == self.dungeon_generator.FLOOR:
+            return self.colors["floor"]
+        elif tile_value == self.dungeon_generator.DOOR:
+            return self.colors["door"]
+        else:
+            return self.colors["background"]
+    
+    def render_minimap(self, start_x, start_y, map_size=100):
+        """Render a minimap of the entire dungeon"""
+        scale_x = map_size / self.map_width
+        scale_y = map_size / self.map_height
+        scale = min(scale_x, scale_y)
+        
+        mini_width = int(self.map_width * scale)
+        mini_height = int(self.map_height * scale)
+        
+        # Draw minimap background
+        minimap_rect = pygame.Rect(start_x, start_y, mini_width, mini_height)
+        pygame.draw.rect(self.screen, (50, 50, 50), minimap_rect)
+        pygame.draw.rect(self.screen, (255, 255, 255), minimap_rect, 2)
+        
+        # Draw minimap tiles
+        for y in range(self.map_height):
+            for x in range(self.map_width):
+                if self.dungeon_map[y, x] != self.dungeon_generator.WALL:
+                    mini_x = start_x + int(x * scale)
+                    mini_y = start_y + int(y * scale)
+                    mini_rect = pygame.Rect(mini_x, mini_y, max(1, int(scale)), max(1, int(scale)))
+                    
+                    if self.dungeon_map[y, x] == self.dungeon_generator.FLOOR:
+                        pygame.draw.rect(self.screen, (200, 200, 200), mini_rect)
+                    elif self.dungeon_map[y, x] == self.dungeon_generator.DOOR:
+                        pygame.draw.rect(self.screen, (139, 69, 19), mini_rect)
+        
+        # Draw monsters on minimap
+        for monster in self.monsters:
+            monster_mini_x = start_x + int(monster.x * scale)
+            monster_mini_y = start_y + int(monster.y * scale)
+            color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
+            pygame.draw.circle(self.screen, color, (monster_mini_x, monster_mini_y), max(1, int(scale)))
+        
+        # Draw player on minimap
+        player_mini_x = start_x + int(self.player.x * scale)
+        player_mini_y = start_y + int(self.player.y * scale)
+        pygame.draw.circle(self.screen, (255, 0, 0), (player_mini_x, player_mini_y), max(2, int(scale)))
+        
+        # Draw collectibles on minimap
+        for collectible in self.collectibles:
+            if not collectible.collected:
+                collectible_mini_x = start_x + int(collectible.x * scale)
+                collectible_mini_y = start_y + int(collectible.y * scale)
+                
+                # Choose color based on item type
+                if collectible.item_type == "health_potion":
+                    color = (255, 20, 147)  # Deep Pink
+                else:  # treasure
+                    color = (255, 215, 0)   # Gold
+                
+                pygame.draw.circle(self.screen, color, (collectible_mini_x, collectible_mini_y), max(1, int(scale)))
+    
+    def render_health_bar(self, x, y, width=200, height=20):
+        """Render player health bar"""
+        # Background
+        bg_rect = pygame.Rect(x, y, width, height)
+        pygame.draw.rect(self.screen, self.colors["health_bg"], bg_rect)
+        pygame.draw.rect(self.screen, (255, 255, 255), bg_rect, 2)
+        
+        # Health bar
+        health_percentage = self.player.health / self.player.max_health
+        health_width = int(width * health_percentage)
+        health_rect = pygame.Rect(x, y, health_width, height)
+        pygame.draw.rect(self.screen, self.colors["health_bar"], health_rect)
+        
+        # Health text
+        health_text = self.font.render(f"Health: {self.player.health}/{self.player.max_health}", True, (255, 255, 255))
+        self.screen.blit(health_text, (x, y - 20))
+    
+    def render(self):
+        """Render the game"""
+        self.screen.fill(self.colors["background"])
+        
+        # Draw dungeon map
+        for y in range(self.map_height):
+            for x in range(self.map_width):
+                tile_value = self.dungeon_map[y, x]
+                color = self.get_tile_color(tile_value)
+                
+                rect = pygame.Rect(
+                    x * self.tile_size,
+                    y * self.tile_size,
+                    self.tile_size,
+                    self.tile_size
+                )
+                pygame.draw.rect(self.screen, color, rect)
+                
+                # Draw tile borders for walls
+                if tile_value == self.dungeon_generator.WALL:
+                    pygame.draw.rect(self.screen, self.colors["background"], rect, 1)
+        
+        # Draw collectibles
+        for collectible in self.collectibles:
+            if not collectible.collected:
+                collectible_rect = pygame.Rect(
+                    collectible.x * self.tile_size + 3,
+                    collectible.y * self.tile_size + 3,
+                    self.tile_size - 6,
+                    self.tile_size - 6
+                )
+                
+                # Choose color based on item type
+                if collectible.item_type == "health_potion":
+                    color = self.colors["health_potion"]
+                else:  # treasure
+                    color = self.colors["treasure"]
+                
+                pygame.draw.ellipse(self.screen, color, collectible_rect)
+                pygame.draw.ellipse(self.screen, (255, 255, 255), collectible_rect, 2)
+        
+        # Draw monsters
+        for monster in self.monsters:
+            if monster.is_dead:
+                continue
+                
+            monster_rect = pygame.Rect(
+                monster.x * self.tile_size + 2,
+                monster.y * self.tile_size + 2,
+                self.tile_size - 4,
+                self.tile_size - 4
+            )
+            monster_color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
+            pygame.draw.rect(self.screen, monster_color, monster_rect)
+            pygame.draw.rect(self.screen, (0, 0, 0), monster_rect, 2)
+            
+            # Draw aggression indicator
+            if monster.aggressive:
+                indicator_rect = pygame.Rect(
+                    monster.x * self.tile_size,
+                    monster.y * self.tile_size,
+                    4, 4
+                )
+                pygame.draw.rect(self.screen, (255, 0, 0), indicator_rect)
+            
+            # Draw health bar for monsters
+            if monster.hit_points < monster.max_hit_points:
+                health_width = int((self.tile_size - 4) * (monster.hit_points / monster.max_hit_points))
+                health_rect = pygame.Rect(
+                    monster.x * self.tile_size + 2,
+                    monster.y * self.tile_size - 3,
+                    health_width,
+                    2
+                )
+                bg_rect = pygame.Rect(
+                    monster.x * self.tile_size + 2,
+                    monster.y * self.tile_size - 3,
+                    self.tile_size - 4,
+                    2
+                )
+                pygame.draw.rect(self.screen, (100, 100, 100), bg_rect)
+                pygame.draw.rect(self.screen, (255, 0, 0), health_rect)
+        
+        # Draw player
+        if self.player.is_alive():
+            player_rect = pygame.Rect(
+                self.player.x * self.tile_size + 2,
+                self.player.y * self.tile_size + 2,
+                self.tile_size - 4,
+                self.tile_size - 4
+            )
+            pygame.draw.ellipse(self.screen, self.colors["player"], player_rect)
+            
+            # Change border color if waiting for direction input
+            border_color = (255, 255, 0) if self.waiting_for_direction else self.colors["player_border"]
+            pygame.draw.ellipse(self.screen, border_color, player_rect, 2)
+            
+            # Draw attack cooldown indicator
+            if self.player.attack_cooldown > 0:
+                cooldown_rect = pygame.Rect(
+                    self.player.x * self.tile_size + self.tile_size - 4,
+                    self.player.y * self.tile_size,
+                    3, 3
+                )
+                pygame.draw.rect(self.screen, (255, 165, 0), cooldown_rect)
+        
+        # Draw UI
+        ui_y = self.map_height * self.tile_size + 10
+        
+        # Title
+        title_color = (255, 255, 255) if not self.game_over else ((0, 255, 0) if self.victory else (255, 0, 0))
+        if self.game_over:
+            title_text = "VICTORY!" if self.victory else "GAME OVER!"
+        else:
+            title_text = f"Dungeon Explorer with Monsters - {self.current_theme.title()} Theme"
+        
+        title_surface = self.title_font.render(title_text, True, title_color)
+        self.screen.blit(title_surface, (10, ui_y))
+        
+        # Health bar
+        self.render_health_bar(10, ui_y + 30)
+        
+        # Stats
+        stats_y = ui_y + 60
+        active_treasures = len([c for c in self.collectibles if not c.collected])
+        
+        # Count treasures and potions separately
+        treasure_count = sum(1 for c in self.collectibles if c.item_type == "treasure")
+        potion_count = sum(1 for c in self.collectibles if c.item_type == "health_potion" and not c.collected)
+        
+        stats = [
+            f"Position: ({self.player.x}, {self.player.y})",
+            f"Steps: {self.player.steps_taken}",
+            f"Treasures: {self.player.treasures_collected}/{treasure_count}",
+            f"Health Potions: {potion_count}",
+            f"Monsters: {len(self.monsters)}"
+        ]
+        
+        for i, stat in enumerate(stats):
+            text_surface = self.font.render(stat, True, (255, 255, 255))
+            self.screen.blit(text_surface, (10 + i * 150, stats_y))
+        
+        # Controls
+        controls_y = stats_y + 25
+        controls = [
+            "WASD/Arrows: Move",
+            "F: Attack",
+            "R: New Dungeon",
+            "T: Change Theme",
+            "ESC: Quit"
+        ]
+        
+        for i, control in enumerate(controls):
+            color = (200, 200, 200)
+            if i == 1 and self.waiting_for_direction:  # Highlight attack control when waiting for direction
+                color = (255, 255, 0)
+            text_surface = self.font.render(control, True, color)
+            self.screen.blit(text_surface, (10 + (i % 3) * 180, controls_y + (i // 3) * 20))
+        
+        # Monster legend
+        legend_y = controls_y + 25
+        legend_text = self.font.render("Monsters: ", True, (255, 255, 255))
+        self.screen.blit(legend_text, (10, legend_y))
+        
+        legend_x = 80
+        for monster_type, color in self.monster_colors.items():
+            # Draw color square
+            color_rect = pygame.Rect(legend_x, legend_y + 2, 12, 12)
+            pygame.draw.rect(self.screen, color, color_rect)
+            pygame.draw.rect(self.screen, (255, 255, 255), color_rect, 1)
+            # Draw label
+            text_surface = self.font.render(monster_type.title(), True, (255, 255, 255))
+            self.screen.blit(text_surface, (legend_x + 16, legend_y))
+            legend_x += 100
+        
+        # Minimap
+        minimap_x = self.screen_width - 120
+        minimap_y = ui_y + 5
+        self.render_minimap(minimap_x, minimap_y, 110)
+        
+        minimap_title = self.font.render("Minimap", True, (255, 255, 255))
+        self.screen.blit(minimap_title, (minimap_x + 25, minimap_y - 20))
+        
+        pygame.display.flip()
+    
+    def run(self):
+        """Main game loop"""
+        print("Starting Dungeon Explorer with Combat!")
+        print("Controls:")
+        print("  WASD or Arrow Keys - Move player")
+        print("  F - Attack (auto-targets single enemy, or choose direction for multiple)")
+        print("  R - Generate new dungeon")
+        print("  T - Change visual theme")
+        print("  ESC - Quit game")
+        treasure_count = sum(1 for c in self.collectibles if c.item_type == "treasure")
+        potion_count = sum(1 for c in self.collectibles if c.item_type == "health_potion")
+        
+        print(f"Fight the monsters and collect all {treasure_count} treasures!")
+        print(f"Find {potion_count} health potions to restore your health!")
+        print(f"Spawned {len(self.monsters)} monsters in the dungeon")
+        print("Combat Info:")
+        print("  - You start with 100 HP, monsters have 25 HP each")
+        print("  - Player attacks: 80% hit chance, 12-20 damage")
+        print("  - Monster attacks: 70% hit chance, 8-15 damage")
+        print("  - Health potions heal 20-40 HP")
+        print("  - F key attacks adjacent enemies automatically")
+        
+        while self.running:
+            self.handle_events()
+            self.update_monsters()
+            self.render()
+            self.clock.tick(60)  # 60 FPS
+        
+        pygame.quit()
+        if self.victory:
+            print(f"Victory! You collected all treasures in {self.player.steps_taken} steps!")
+        elif not self.player.is_alive():
+            print(f"Game Over! You survived {self.player.steps_taken} steps and collected {self.player.treasures_collected} treasures.")
+        else:
+            print(f"Game ended! Final score: {self.player.treasures_collected} treasures in {self.player.steps_taken} steps")
+        sys.exit()
+
+
+def main():
+    """Main function to start the monster game"""
+    game = MonsterDungeonGame()
+    game.run()
+
+
+if __name__ == "__main__":
+    main()
