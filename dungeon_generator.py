@@ -181,27 +181,43 @@ class DungeonGenerator:
     WALL = 0
     FLOOR = 1
     DOOR = 2
+    STAIRS_DOWN = 3
+    STAIRS_UP = 4
     
     def __init__(self, width: int, height: int):
         self.width = width
         self.height = height
         self.rooms: List[Room] = []
         self.dungeon_map = np.zeros((height, width), dtype=int)
+        self.doors = []  # List of door positions (x, y)
+        self.stairs_down = None  # Position of down stairs
+        self.stairs_up = None    # Position of up stairs
     
-    def generate_dungeon(self, max_rooms: int = 15, min_room_size: int = 6, max_room_size: int = 12) -> np.ndarray:
-        """Generate a complete dungeon with rooms and corridors"""
+    def generate_dungeon(self, max_rooms: int = 15, min_room_size: int = 6, 
+                        max_room_size: int = 12, level: int = 0, 
+                        has_up_stairs: bool = False) -> np.ndarray:
+        """Generate a complete dungeon with rooms, corridors, and stairs"""
         # Reset the dungeon
         self.dungeon_map.fill(self.WALL)
         self.rooms.clear()
+        self.doors.clear()
+        self.stairs_down = None
+        self.stairs_up = None
         
         # Try to place rooms
-        for _ in range(max_rooms * 3):  # Try 3 times as many attempts as max rooms
+        for _ in range(max_rooms * 3):  # Try 3 times as many attempts
             if len(self.rooms) >= max_rooms:
                 break
             self._try_place_room(min_room_size, max_room_size)
         
-        # Connect all rooms
+        # Connect all rooms with corridors
         self._connect_rooms()
+        
+        # Place doors at corridor ends
+        self._place_doors()
+        
+        # Place stairs
+        self._place_stairs(level, has_up_stairs)
         
         return self.dungeon_map
     
@@ -295,6 +311,92 @@ class DungeonGenerator:
                 if self.dungeon_map[y, x] == self.WALL:
                     self.dungeon_map[y, x] = self.FLOOR
     
+    def _place_doors(self):
+        """Place doors at corridor ends before entering rooms"""
+        for room in self.rooms:
+            # Check all positions around the room perimeter
+            for x in range(room.x - 1, room.x + room.width + 1):
+                for y in range(room.y - 1, room.y + room.height + 1):
+                    if (0 <= x < self.width and 0 <= y < self.height and
+                        self.dungeon_map[y, x] == self.FLOOR):
+                        
+                        # Check if this is a corridor position adjacent to room
+                        if self._is_corridor_entrance(x, y, room):
+                            self.dungeon_map[y, x] = self.DOOR
+                            self.doors.append((x, y))
+    
+    def _is_corridor_entrance(self, x: int, y: int, room: Room) -> bool:
+        """Check if position is a corridor entrance to a room"""
+        # Must be adjacent to room but not inside it
+        adjacent_to_room = False
+        inside_room = (room.x <= x < room.x + room.width and 
+                      room.y <= y < room.y + room.height)
+        
+        if inside_room:
+            return False
+            
+        # Check if adjacent to room
+        for dx, dy in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
+            adj_x, adj_y = x + dx, y + dy
+            if (room.x <= adj_x < room.x + room.width and 
+                room.y <= adj_y < room.y + room.height):
+                adjacent_to_room = True
+                break
+        
+        if not adjacent_to_room:
+            return False
+            
+        # Check if it's part of a corridor (has corridor neighbors)
+        corridor_neighbors = 0
+        for dx, dy in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
+            nx, ny = x + dx, y + dy
+            if (0 <= nx < self.width and 0 <= ny < self.height):
+                if (self.dungeon_map[ny, nx] == self.FLOOR and 
+                    not self._is_inside_any_room(nx, ny)):
+                    corridor_neighbors += 1
+        
+        return corridor_neighbors > 0
+    
+    def _is_inside_any_room(self, x: int, y: int) -> bool:
+        """Check if position is inside any room"""
+        for room in self.rooms:
+            if (room.x <= x < room.x + room.width and 
+                room.y <= y < room.y + room.height):
+                return True
+        return False
+    
+    def _place_stairs(self, level: int, has_up_stairs: bool):
+        """Place stairs in the dungeon"""
+        # Always place down stairs (except maybe on final levels in future)
+        if len(self.rooms) > 0:
+            # Place down stairs in a random room
+            down_room = random.choice(self.rooms)
+            self.stairs_down = self._get_random_room_position(down_room)
+            if self.stairs_down:
+                x, y = self.stairs_down
+                self.dungeon_map[y, x] = self.STAIRS_DOWN
+        
+        # Place up stairs if this isn't the first level
+        if has_up_stairs and len(self.rooms) > 1:
+            # Place up stairs in a different room from down stairs
+            available_rooms = [r for r in self.rooms if r != 
+                             self.get_room_containing_position(*self.stairs_down)]
+            if available_rooms:
+                up_room = random.choice(available_rooms)
+                self.stairs_up = self._get_random_room_position(up_room)
+                if self.stairs_up:
+                    x, y = self.stairs_up
+                    self.dungeon_map[y, x] = self.STAIRS_UP
+    
+    def _get_random_room_position(self, room: Room) -> Optional[Tuple[int, int]]:
+        """Get a random floor position within a room"""
+        for _ in range(20):  # Try up to 20 times
+            x = random.randint(room.x + 1, room.x + room.width - 2)
+            y = random.randint(room.y + 1, room.y + room.height - 2)
+            if self.dungeon_map[y, x] == self.FLOOR:
+                return (x, y)
+        return None
+    
     def get_random_floor_position(self) -> Tuple[int, int]:
         """Get a random floor position in the dungeon"""
         floor_positions = []
@@ -315,8 +417,70 @@ class DungeonGenerator:
     def is_walkable(self, x: int, y: int) -> bool:
         """Check if a position is walkable"""
         if 0 <= x < self.width and 0 <= y < self.height:
-            return self.dungeon_map[y, x] in [self.FLOOR, self.DOOR]
+            return self.dungeon_map[y, x] in [self.FLOOR, self.DOOR, 
+                                            self.STAIRS_DOWN, self.STAIRS_UP]
         return False
+    
+    def blocks_line_of_sight(self, x: int, y: int) -> bool:
+        """Check if a position blocks line of sight"""
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            return True
+        return self.dungeon_map[y, x] in [self.WALL, self.DOOR]
+    
+    def calculate_line_of_sight(self, player_x: int, player_y: int, 
+                               sight_range: int = 8) -> set:
+        """Calculate all positions visible from player position using ray casting"""
+        visible_positions = set()
+        visible_positions.add((player_x, player_y))
+        
+        # Cast rays in multiple directions
+        for angle in range(0, 360, 2):  # Every 2 degrees for good coverage
+            dx = round(sight_range * 
+                      __import__('math').cos(__import__('math').radians(angle)))
+            dy = round(sight_range * 
+                      __import__('math').sin(__import__('math').radians(angle)))
+            
+            # Use Bresenham's line algorithm to trace the ray
+            visible_positions.update(
+                self._bresenham_line(player_x, player_y, 
+                                   player_x + dx, player_y + dy)
+            )
+        
+        return visible_positions
+    
+    def _bresenham_line(self, x0: int, y0: int, x1: int, y1: int) -> list:
+        """Bresenham's line algorithm that stops at sight-blocking tiles"""
+        points = []
+        dx = abs(x1 - x0)
+        dy = abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx - dy
+        
+        x, y = x0, y0
+        
+        while True:
+            if 0 <= x < self.width and 0 <= y < self.height:
+                points.append((x, y))
+                
+                # Stop if we hit a sight-blocking tile
+                if self.blocks_line_of_sight(x, y) and (x != x0 or y != y0):
+                    break
+            else:
+                break  # Out of bounds
+                
+            if x == x1 and y == y1:
+                break
+                
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x += sx
+            if e2 < dx:
+                err += dx
+                y += sy
+        
+        return points
     
     def get_room_containing_position(self, x: int, y: int) -> Optional[Room]:
         """Get the room that contains the given position"""

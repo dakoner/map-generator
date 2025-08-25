@@ -19,6 +19,137 @@ except ImportError:
     aseprite = None
 
 
+class LevelData:
+    """Stores data for a specific dungeon level"""
+    def __init__(self, level_number, dungeon_map, monsters, collectibles, visited_cells=None, last_seen=None):
+        self.level_number = level_number
+        self.dungeon_map = dungeon_map
+        self.monsters = monsters
+        self.collectibles = collectibles
+        self.visited_cells = visited_cells if visited_cells is not None else set()
+        self.last_seen = last_seen if last_seen is not None else {}
+
+
+class LevelManager:
+    """Manages multiple dungeon levels and level transitions"""
+    def __init__(self, map_width, map_height):
+        self.map_width = map_width
+        self.map_height = map_height
+        self.levels = {}  # Dictionary of level_number -> LevelData
+        self.current_level = 1
+        
+    def get_current_level_data(self):
+        """Get the current level data, generating it if necessary"""
+        if self.current_level not in self.levels:
+            self._generate_level(self.current_level)
+        return self.levels[self.current_level]
+    
+    def _generate_level(self, level_number):
+        """Generate a new level"""
+        print(f"Generating level {level_number}...")
+        
+        # Create a new dungeon generator for this level
+        dungeon_generator = DungeonGenerator(self.map_width, self.map_height)
+        
+        # First level only has down stairs, other levels have both
+        has_up_stairs = level_number > 1
+        
+        # Generate the level
+        dungeon_generator.generate_dungeon(
+            level=level_number, 
+            has_up_stairs=has_up_stairs
+        )
+        
+        # Spawn monsters
+        monsters = dungeon_generator.spawn_monsters(monster_density=0.7)
+        
+        # Generate collectibles
+        collectibles = []
+        num_treasures = random.randint(4, 8)
+        num_potions = random.randint(2, 4)
+        
+        # Place treasures
+        for _ in range(num_treasures):
+            for attempt in range(30):
+                x, y = dungeon_generator.get_random_floor_position()
+                # Check if position is clear
+                position_clear = True
+                for monster in monsters:
+                    if monster.x == x and monster.y == y:
+                        position_clear = False
+                        break
+                if position_clear:
+                    collectibles.append(Collectible(x, y, "treasure"))
+                    break
+        
+        # Place health potions
+        for _ in range(num_potions):
+            for attempt in range(30):
+                x, y = dungeon_generator.get_random_floor_position()
+                # Check if position is clear
+                position_clear = True
+                for monster in monsters:
+                    if monster.x == x and monster.y == y:
+                        position_clear = False
+                        break
+                for collectible in collectibles:
+                    if collectible.x == x and collectible.y == y:
+                        position_clear = False
+                        break
+                if position_clear:
+                    collectibles.append(Collectible(x, y, "health_potion"))
+                    break
+        
+        # Store the level
+        self.levels[level_number] = LevelData(level_number, dungeon_generator, monsters, collectibles)
+        
+    def change_level(self, direction, player_pos):
+        """Change to a different level. Returns new player position or None if invalid"""
+        current_data = self.get_current_level_data()
+        
+        # Check if player is on stairs
+        tile_value = current_data.dungeon_map.dungeon_map[player_pos[1], player_pos[0]]
+        
+        if direction == "down" and tile_value == current_data.dungeon_map.STAIRS_DOWN:
+            # Save current level state
+            current_data.visited_cells = getattr(current_data, 'visited_cells', set())
+            current_data.last_seen = getattr(current_data, 'last_seen', {})
+            
+            # Move to next level
+            self.current_level += 1
+            new_data = self.get_current_level_data()
+            
+            # Find up stairs position to place player
+            for y in range(self.map_height):
+                for x in range(self.map_width):
+                    if new_data.dungeon_map.dungeon_map[y, x] == new_data.dungeon_map.STAIRS_UP:
+                        return (x, y)
+            
+            # Fallback to random floor position if no up stairs found
+            return new_data.dungeon_map.get_random_floor_position()
+            
+        elif direction == "up" and tile_value == current_data.dungeon_map.STAIRS_UP:
+            if self.current_level > 1:
+                # Save current level state
+                current_data.visited_cells = getattr(current_data, 'visited_cells', set())
+                current_data.last_seen = getattr(current_data, 'last_seen', {})
+                
+                # Move to previous level
+                self.current_level -= 1
+                new_data = self.get_current_level_data()
+                
+                # Find down stairs position to place player
+                for y in range(self.map_height):
+                    for x in range(self.map_width):
+                        if new_data.dungeon_map.dungeon_map[y, x] == new_data.dungeon_map.STAIRS_DOWN:
+                            return (x, y)
+                
+                # Fallback to random floor position
+                return new_data.dungeon_map.get_random_floor_position()
+        
+        return None  # Invalid level change
+
+
 class Collectible:
     """Represents collectible items in the dungeon"""
     def __init__(self, x, y, item_type="treasure"):
@@ -269,8 +400,8 @@ class MonsterDungeonGame:
         self.current_theme = "classic"
         self.colors = self.themes[self.current_theme]
         
-        # Initialize pygame - fullscreen mode
-        self.screen = pygame.display.set_mode((self.screen_width, self.screen_height), pygame.FULLSCREEN)
+        # Initialize pygame - windowed mode
+        self.screen = pygame.display.set_mode((self.screen_width, self.screen_height))
         pygame.display.set_caption("Dungeon Explorer with Monsters")
         self.clock = pygame.time.Clock()
         self.font = pygame.font.Font(None, 20)
@@ -280,18 +411,19 @@ class MonsterDungeonGame:
         self.load_sprites()
         
         # Game objects
-        self.dungeon_generator = DungeonGenerator(self.map_width, self.map_height)
-        self.dungeon_map = None
+        self.level_manager = LevelManager(self.map_width, self.map_height)
         self.player = None
-        self.monsters = []
-        self.collectibles = []
         self.running = True
         self.game_over = False
         self.victory = False
         self.waiting_for_direction = False  # For multi-target attack mode
         
-        # Generate initial dungeon
-        self.generate_new_dungeon()
+        # Fog of war
+        self.visited_cells = set()  # Cells that have been seen
+        self.last_seen = {}  # What was last seen in each cell
+        
+        # Generate initial level and place player
+        self.initialize_first_level()
     
     def load_sprites(self):
         """Load sprites from PNG files (Aseprite files can be used as source but we load PNG exports)"""
@@ -327,63 +459,81 @@ class MonsterDungeonGame:
                 print(f"Warning: Could not load sprite for {sprite_name}, will use fallback shapes")
                 self.sprites[sprite_name] = None
     
-    def generate_new_dungeon(self):
-        """Generate a new dungeon with monsters and collectibles"""
-        self.dungeon_map = self.dungeon_generator.generate_dungeon()
-        player_x, player_y = self.dungeon_generator.get_random_floor_position()
+    def initialize_first_level(self):
+        """Initialize the first level and place player"""
+        level_data = self.level_manager.get_current_level_data()
+        
+        # Place player at random floor position
+        player_x, player_y = level_data.dungeon_map.get_random_floor_position()
         self.player = EnhancedPlayer(player_x, player_y)
         
-        # Spawn monsters
-        self.monsters = self.dungeon_generator.spawn_monsters(monster_density=0.7)
+        # Update fog of war for initial position
+        self.update_line_of_sight()
+    
+    def get_current_level_data(self):
+        """Get the current level data"""
+        return self.level_manager.get_current_level_data()
+    
+    def update_line_of_sight(self):
+        """Update line of sight and fog of war"""
+        if not self.player:
+            return
+            
+        level_data = self.get_current_level_data()
         
-        # Generate collectibles (treasures)
-        self.collectibles.clear()
-        num_treasures = random.randint(4, 8)
+        # Calculate line of sight from player position
+        visible_cells = level_data.dungeon_map.calculate_line_of_sight(
+            self.player.x, self.player.y, sight_range=8
+        )
         
-        for _ in range(num_treasures):
-            # Try to place treasure in random floor positions
-            for attempt in range(30):
-                treasure_x, treasure_y = self.dungeon_generator.get_random_floor_position()
-                # Don't place treasure too close to player or monsters
-                too_close = False
-                if abs(treasure_x - player_x) <= 2 and abs(treasure_y - player_y) <= 2:
-                    too_close = True
-                
-                for monster in self.monsters:
-                    if abs(treasure_x - monster.x) <= 2 and abs(treasure_y - monster.y) <= 2:
-                        too_close = True
-                        break
-                
-                if not too_close:
-                    self.collectibles.append(Collectible(treasure_x, treasure_y, "treasure"))
+        # Update visited cells
+        for x, y in visible_cells:
+            self.visited_cells.add((x, y))
+            
+            # Store what we can see in this cell
+            tile_value = level_data.dungeon_map.dungeon_map[y, x]
+            tile_name = self.get_tile_name_from_value(tile_value)
+            self.last_seen[(x, y)] = {
+                'tile': tile_name,
+                'monster': None,
+                'collectible': None
+            }
+            
+            # Check for monsters in this cell
+            for monster in level_data.monsters:
+                if monster.x == x and monster.y == y and not monster.is_dead:
+                    self.last_seen[(x, y)]['monster'] = monster.monster_type
                     break
-        
-        # Generate health potions
-        num_potions = random.randint(2, 4)
-        
-        for _ in range(num_potions):
-            # Try to place health potion in random floor positions
-            for attempt in range(30):
-                potion_x, potion_y = self.dungeon_generator.get_random_floor_position()
-                # Don't place potion too close to player, monsters, or other collectibles
-                too_close = False
-                if abs(potion_x - player_x) <= 1 and abs(potion_y - player_y) <= 1:
-                    too_close = True
-                
-                for monster in self.monsters:
-                    if abs(potion_x - monster.x) <= 1 and abs(potion_y - monster.y) <= 1:
-                        too_close = True
-                        break
-                
-                for collectible in self.collectibles:
-                    if abs(potion_x - collectible.x) <= 1 and abs(potion_y - collectible.y) <= 1:
-                        too_close = True
-                        break
-                
-                if not too_close:
-                    self.collectibles.append(Collectible(potion_x, potion_y, "health_potion"))
+            
+            # Check for collectibles in this cell
+            for collectible in level_data.collectibles:
+                if (collectible.x == x and collectible.y == y and 
+                    not collectible.collected):
+                    self.last_seen[(x, y)]['collectible'] = collectible.item_type
                     break
-        
+    
+    def get_tile_name_from_value(self, tile_value):
+        """Convert numeric tile value to string name"""
+        from dungeon_generator import DungeonGenerator
+        if tile_value == DungeonGenerator.WALL:
+            return "WALL"
+        elif tile_value == DungeonGenerator.FLOOR:
+            return "FLOOR"
+        elif tile_value == DungeonGenerator.DOOR:
+            return "DOOR"
+        elif tile_value == DungeonGenerator.STAIRS_DOWN:
+            return "STAIRS_DOWN"
+        elif tile_value == DungeonGenerator.STAIRS_UP:
+            return "STAIRS_UP"
+        else:
+            return "UNKNOWN"
+    
+    def generate_new_dungeon(self):
+        """Generate a completely new set of levels (for R key)"""
+        self.level_manager = LevelManager(self.map_width, self.map_height)
+        self.visited_cells = set()
+        self.last_seen = {}
+        self.initialize_first_level()
         self.game_over = False
         self.victory = False
     
@@ -397,11 +547,18 @@ class MonsterDungeonGame:
                     self.running = False
                 elif event.key == pygame.K_r:
                     self.generate_new_dungeon()
+                elif event.key == pygame.K_s and not self.game_over:
+                    # Try to go down stairs
+                    self.try_stairs("down")
+                elif event.key == pygame.K_w and not self.game_over:
+                    # Try to go up stairs  
+                    self.try_stairs("up")
                 elif event.key == pygame.K_t:
                     self.cycle_theme()
                 elif event.key == pygame.K_f and not self.game_over:
                     # F key - immediate attack
-                    target_monster, damage, killed, status = self.player.immediate_attack(self.monsters)
+                    level_data = self.get_current_level_data()
+                    target_monster, damage, killed, status = self.player.immediate_attack(level_data.monsters)
                     
                     if status == "on_cooldown":
                         print("Attack on cooldown!")
@@ -410,7 +567,7 @@ class MonsterDungeonGame:
                     elif status == "multiple_targets":
                         # Multiple targets - wait for direction input
                         self.waiting_for_direction = True
-                        adjacent = self.player.get_adjacent_monsters(self.monsters)
+                        adjacent = self.player.get_adjacent_monsters(level_data.monsters)
                         directions = []
                         for monster, dx, dy in adjacent:
                             dir_name = self._get_direction_name(dx, dy)
@@ -440,7 +597,8 @@ class MonsterDungeonGame:
                         if self.waiting_for_direction:
                             # Directional attack after F key
                             self.waiting_for_direction = False
-                            target_monster, damage, killed, status = self.player._perform_attack(dx, dy, self.monsters)
+                            level_data = self.get_current_level_data()
+                            target_monster, damage, killed, status = self.player._perform_attack(dx, dy, level_data.monsters)
                             
                             if status == "hit":
                                 if killed:
@@ -453,8 +611,11 @@ class MonsterDungeonGame:
                                 print("No target in that direction!")
                         else:
                             # Normal movement
-                            if self.player.move(dx, dy, self.dungeon_generator, self.monsters):
+                            level_data = self.get_current_level_data()
+                            if self.player.move(dx, dy, level_data.dungeon_map, level_data.monsters):
                                 self.check_collectibles()
+                                self.update_line_of_sight()
+                                self.check_stairs()
     
     def _get_direction_name(self, dx: int, dy: int) -> str:
         """Convert direction vector to readable name"""
@@ -486,9 +647,52 @@ class MonsterDungeonGame:
         self.colors = self.themes[self.current_theme]
         print(f"Switched to {self.current_theme} theme")
     
+    def try_stairs(self, direction):
+        """Try to use stairs in the given direction"""
+        new_pos = self.level_manager.change_level(direction, (self.player.x, self.player.y))
+        
+        if new_pos:
+            # Save current level's fog of war data
+            current_data = self.get_current_level_data()
+            current_data.visited_cells = self.visited_cells
+            current_data.last_seen = self.last_seen
+            
+            # Move player to new level
+            self.player.x, self.player.y = new_pos
+            
+            # Load fog of war data for new level
+            new_data = self.get_current_level_data()
+            self.visited_cells = getattr(new_data, 'visited_cells', set())
+            self.last_seen = getattr(new_data, 'last_seen', {})
+            
+            # Update line of sight for new level
+            self.update_line_of_sight()
+            
+            print(f"You went {direction} to level {self.level_manager.current_level}")
+        else:
+            if direction == "up" and self.level_manager.current_level == 1:
+                print("These stairs don't go up - you're already on the first level!")
+            else:
+                print("You need to be standing on stairs to use them!")
+
+    def check_stairs(self):
+        """Check if player is on stairs and provide option to use them"""
+        level_data = self.get_current_level_data()
+        tile_value = level_data.dungeon_map.dungeon_map[self.player.y, self.player.x]
+        
+        if tile_value == level_data.dungeon_map.STAIRS_DOWN:
+            next_level = self.level_manager.current_level + 1
+            print(f"Stairs going down! (Level {self.level_manager.current_level} -> {next_level}) Press 'S' to descend.")
+        elif tile_value == level_data.dungeon_map.STAIRS_UP:
+            if self.level_manager.current_level > 1:
+                prev_level = self.level_manager.current_level - 1
+                print(f"Stairs going up! (Level {self.level_manager.current_level} -> {prev_level}) Press 'W' to ascend.")
+
     def check_collectibles(self):
         """Check if player collected any items"""
-        for collectible in self.collectibles:
+        level_data = self.get_current_level_data()
+        
+        for collectible in level_data.collectibles:
             if (not collectible.collected and 
                 collectible.x == self.player.x and 
                 collectible.y == self.player.y):
@@ -498,15 +702,16 @@ class MonsterDungeonGame:
                     self.player.treasures_collected += 1
                     print(f"Treasure collected! Total: {self.player.treasures_collected}")
                     
-                    # Check for victory condition (only count treasures)
-                    treasure_count = sum(1 for c in self.collectibles if c.item_type == "treasure")
-                    if self.player.treasures_collected >= treasure_count:
-                        self.victory = True
-                        self.game_over = True
-                        print("Victory! All treasures collected!")
+                    # Check if all treasures in this level are collected
+                    treasure_count = sum(1 for c in level_data.collectibles if c.item_type == "treasure")
+                    remaining_treasures = sum(1 for c in level_data.collectibles 
+                                            if c.item_type == "treasure" and not c.collected)
+                    
+                    if remaining_treasures == 0:
+                        print(f"All treasures collected on level {self.level_manager.current_level}!")
                         
                 elif collectible.item_type == "health_potion":
-                    heal_amount = random.randint(20, 40)  # Heal 20-40 HP
+                    heal_amount = random.randint(20, 40)
                     actual_healed = self.player.heal(heal_amount)
                     if actual_healed > 0:
                         print(f"Health potion used! Healed {actual_healed} HP. Health: {self.player.health}/{self.player.max_health}")
@@ -518,14 +723,15 @@ class MonsterDungeonGame:
         if self.game_over:
             return
         
-        player_room = self.dungeon_generator.get_room_containing_position(self.player.x, self.player.y)
+        level_data = self.get_current_level_data()
+        player_room = level_data.dungeon_map.get_room_containing_position(self.player.x, self.player.y)
         
-        for monster in self.monsters:
+        for monster in level_data.monsters:
             if monster.is_dead:
                 continue
                 
             # Update monster AI
-            monster.update_ai(self.player.x, self.player.y, player_room, self.dungeon_generator)
+            monster.update_ai(self.player.x, self.player.y, player_room, level_data.dungeon_map)
             
             # Check for monster attacks on player
             hit, damage = monster.attack_player(self.player.x, self.player.y)
@@ -553,6 +759,8 @@ class MonsterDungeonGame:
     
     def render_minimap(self, start_x, start_y, map_size=100):
         """Render a minimap of the entire dungeon"""
+        level_data = self.get_current_level_data()
+        
         scale_x = map_size / self.map_width
         scale_y = map_size / self.map_height
         scale = min(scale_x, scale_y)
@@ -565,34 +773,46 @@ class MonsterDungeonGame:
         pygame.draw.rect(self.screen, (50, 50, 50), minimap_rect)
         pygame.draw.rect(self.screen, (255, 255, 255), minimap_rect, 2)
         
-        # Draw minimap tiles
+        # Draw minimap tiles (only visited cells)
         for y in range(self.map_height):
             for x in range(self.map_width):
-                if self.dungeon_map[y, x] != self.dungeon_generator.WALL:
-                    mini_x = start_x + int(x * scale)
-                    mini_y = start_y + int(y * scale)
-                    mini_rect = pygame.Rect(mini_x, mini_y, max(1, int(scale)), max(1, int(scale)))
-                    
-                    if self.dungeon_map[y, x] == self.dungeon_generator.FLOOR:
-                        pygame.draw.rect(self.screen, (200, 200, 200), mini_rect)
-                    elif self.dungeon_map[y, x] == self.dungeon_generator.DOOR:
-                        pygame.draw.rect(self.screen, (139, 69, 19), mini_rect)
+                if (x, y) in self.visited_cells:
+                    tile_value = level_data.dungeon_map.dungeon_map[y, x]
+                    tile_name = self.get_tile_name_from_value(tile_value)
+                    if tile_name != "WALL":
+                        mini_x = start_x + int(x * scale)
+                        mini_y = start_y + int(y * scale)
+                        mini_rect = pygame.Rect(mini_x, mini_y, max(1, int(scale)), max(1, int(scale)))
+                        
+                        if tile_name == "FLOOR":
+                            pygame.draw.rect(self.screen, (200, 200, 200), mini_rect)
+                        elif tile_name == "DOOR":
+                            pygame.draw.rect(self.screen, (139, 69, 19), mini_rect)
+                        elif tile_name == "STAIRS_DOWN":
+                            pygame.draw.rect(self.screen, (0, 100, 200), mini_rect)
+                        elif tile_name == "STAIRS_UP":
+                            pygame.draw.rect(self.screen, (200, 100, 0), mini_rect)
         
-        # Draw monsters on minimap
-        for monster in self.monsters:
-            monster_mini_x = start_x + int(monster.x * scale)
-            monster_mini_y = start_y + int(monster.y * scale)
-            color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
-            pygame.draw.circle(self.screen, color, (monster_mini_x, monster_mini_y), max(1, int(scale)))
+        # Draw monsters on minimap (only if visible)
+        visible_cells = level_data.dungeon_map.calculate_line_of_sight(
+            self.player.x, self.player.y, sight_range=8
+        )
+        
+        for monster in level_data.monsters:
+            if not monster.is_dead and (monster.x, monster.y) in visible_cells:
+                monster_mini_x = start_x + int(monster.x * scale)
+                monster_mini_y = start_y + int(monster.y * scale)
+                color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
+                pygame.draw.circle(self.screen, color, (monster_mini_x, monster_mini_y), max(1, int(scale)))
         
         # Draw player on minimap
         player_mini_x = start_x + int(self.player.x * scale)
         player_mini_y = start_y + int(self.player.y * scale)
         pygame.draw.circle(self.screen, (255, 0, 0), (player_mini_x, player_mini_y), max(2, int(scale)))
         
-        # Draw collectibles on minimap
-        for collectible in self.collectibles:
-            if not collectible.collected:
+        # Draw collectibles on minimap (only if visited)
+        for collectible in level_data.collectibles:
+            if not collectible.collected and (collectible.x, collectible.y) in self.visited_cells:
                 collectible_mini_x = start_x + int(collectible.x * scale)
                 collectible_mini_y = start_y + int(collectible.y * scale)
                 
@@ -622,87 +842,107 @@ class MonsterDungeonGame:
         self.screen.blit(health_text, (x, y - 20))
     
     def render(self):
-        """Render the game"""
+        """Render the game with fog of war"""
         self.screen.fill(self.colors["background"])
         
-        # Draw dungeon map
+        level_data = self.get_current_level_data()
+        
+        # Calculate current line of sight
+        visible_cells = level_data.dungeon_map.calculate_line_of_sight(
+            self.player.x, self.player.y, sight_range=8
+        )
+        
+        # Draw dungeon map with fog of war
         for y in range(self.map_height):
             for x in range(self.map_width):
-                tile_value = self.dungeon_map[y, x]
-                color = self.get_tile_color(tile_value)
-                
                 rect = pygame.Rect(
                     x * self.tile_size,
                     y * self.tile_size,
                     self.tile_size,
                     self.tile_size
                 )
-                pygame.draw.rect(self.screen, color, rect)
                 
-                # Draw tile borders for walls
-                if tile_value == self.dungeon_generator.WALL:
-                    pygame.draw.rect(self.screen, self.colors["background"], rect, 1)
+                if (x, y) in visible_cells:
+                    # Currently visible - draw normally
+                    tile_value = level_data.dungeon_map.dungeon_map[y, x]
+                    tile_name = self.get_tile_name_from_value(tile_value)
+                    color = self.get_tile_color_from_string(tile_name)
+                    pygame.draw.rect(self.screen, color, rect)
+                    
+                    # Draw tile borders for walls
+                    if tile_value == level_data.dungeon_map.WALL:
+                        pygame.draw.rect(self.screen, self.colors["background"], rect, 1)
+                    elif tile_value == level_data.dungeon_map.STAIRS_DOWN:
+                        pygame.draw.rect(self.screen, (0, 0, 255), rect)
+                        pygame.draw.rect(self.screen, (255, 255, 255), rect, 2)
+                    elif tile_value == level_data.dungeon_map.STAIRS_UP:
+                        pygame.draw.rect(self.screen, (255, 165, 0), rect)
+                        pygame.draw.rect(self.screen, (255, 255, 255), rect, 2)
+                        
+                elif (x, y) in self.visited_cells:
+                    # Previously seen - draw darkened
+                    if (x, y) in self.last_seen:
+                        tile = self.last_seen[(x, y)]['tile']
+                        if tile != "WALL":
+                            color = self.get_tile_color_from_string(tile)
+                            # Darken the color
+                            darkened_color = tuple(c // 3 for c in color)
+                            pygame.draw.rect(self.screen, darkened_color, rect)
+                # Unexplored cells remain black (background color)
         
-        # Draw collectibles
-        for collectible in self.collectibles:
+        # Draw collectibles (only if visible or last seen)
+        for collectible in level_data.collectibles:
             if not collectible.collected:
-                collectible_rect = pygame.Rect(
-                    collectible.x * self.tile_size + 3,
-                    collectible.y * self.tile_size + 3,
-                    self.tile_size - 6,
-                    self.tile_size - 6
-                )
+                collectible_pos = (collectible.x, collectible.y)
                 
-                # Choose color based on item type
-                if collectible.item_type == "health_potion":
-                    color = self.colors["health_potion"]
-                else:  # treasure
-                    color = self.colors["treasure"]
-                
-                pygame.draw.ellipse(self.screen, color, collectible_rect)
-                pygame.draw.ellipse(self.screen, (255, 255, 255), collectible_rect, 2)
+                if collectible_pos in visible_cells:
+                    # Currently visible - draw normally
+                    self.draw_collectible(collectible, normal=True)
+                elif (collectible_pos in self.visited_cells and 
+                      collectible_pos in self.last_seen and
+                      self.last_seen[collectible_pos].get('collectible') == collectible.item_type):
+                    # Last seen - draw darkened
+                    self.draw_collectible(collectible, normal=False)
         
-        # Draw monsters
-        for monster in self.monsters:
-            if monster.is_dead:
-                continue
+        # Draw monsters (only if currently visible)
+        for monster in level_data.monsters:
+            if not monster.is_dead and (monster.x, monster.y) in visible_cells:
+                monster_x = monster.x * self.tile_size
+                monster_y = monster.y * self.tile_size
                 
-            monster_x = monster.x * self.tile_size
-            monster_y = monster.y * self.tile_size
-            
-            # Use sprite if available, otherwise fallback to colored rectangle
-            if self.sprites.get('monster') is not None:
-                self.screen.blit(self.sprites['monster'], (monster_x, monster_y))
-            else:
-                # Fallback to original rectangle drawing
-                monster_rect = pygame.Rect(
-                    monster_x + 2, monster_y + 2,
-                    self.tile_size - 4, self.tile_size - 4
-                )
-                monster_color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
-                pygame.draw.rect(self.screen, monster_color, monster_rect)
-                pygame.draw.rect(self.screen, (0, 0, 0), monster_rect, 2)
-            
-            # Draw aggression indicator
-            if monster.aggressive:
-                indicator_rect = pygame.Rect(monster_x, monster_y, 4, 4)
-                pygame.draw.rect(self.screen, (255, 0, 0), indicator_rect)
-            
-            # Draw health bar for monsters
-            if monster.hit_points < monster.max_hit_points:
-                health_width = int((self.tile_size - 4) * (monster.hit_points / monster.max_hit_points))
-                health_rect = pygame.Rect(
-                    monster_x + 2, monster_y - 3,
-                    health_width, 2
-                )
-                bg_rect = pygame.Rect(
-                    monster_x + 2, monster_y - 3,
-                    self.tile_size - 4, 2
-                )
-                pygame.draw.rect(self.screen, (100, 100, 100), bg_rect)
-                pygame.draw.rect(self.screen, (255, 0, 0), health_rect)
+                # Use sprite if available, otherwise fallback to colored rectangle
+                if self.sprites.get('monster') is not None:
+                    self.screen.blit(self.sprites['monster'], (monster_x, monster_y))
+                else:
+                    # Fallback to original rectangle drawing
+                    monster_rect = pygame.Rect(
+                        monster_x + 2, monster_y + 2,
+                        self.tile_size - 4, self.tile_size - 4
+                    )
+                    monster_color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
+                    pygame.draw.rect(self.screen, monster_color, monster_rect)
+                    pygame.draw.rect(self.screen, (0, 0, 0), monster_rect, 2)
+                
+                # Draw aggression indicator
+                if monster.aggressive:
+                    indicator_rect = pygame.Rect(monster_x, monster_y, 4, 4)
+                    pygame.draw.rect(self.screen, (255, 0, 0), indicator_rect)
+                
+                # Draw health bar for monsters
+                if monster.hit_points < monster.max_hit_points:
+                    health_width = int((self.tile_size - 4) * (monster.hit_points / monster.max_hit_points))
+                    health_rect = pygame.Rect(
+                        monster_x + 2, monster_y - 3,
+                        health_width, 2
+                    )
+                    bg_rect = pygame.Rect(
+                        monster_x + 2, monster_y - 3,
+                        self.tile_size - 4, 2
+                    )
+                    pygame.draw.rect(self.screen, (100, 100, 100), bg_rect)
+                    pygame.draw.rect(self.screen, (255, 0, 0), health_rect)
         
-        # Draw player
+        # Draw player (always visible)
         if self.player.is_alive():
             player_x = self.player.x * self.tile_size
             player_y = self.player.y * self.tile_size
@@ -736,6 +976,48 @@ class MonsterDungeonGame:
                 pygame.draw.rect(self.screen, (255, 165, 0), cooldown_rect)
         
         # Draw UI
+        self.render_ui(level_data)
+        
+        pygame.display.flip()
+    
+    def get_tile_color_from_string(self, tile_name: str) -> tuple:
+        """Get color for tile by string name"""
+        if tile_name == "WALL":
+            return self.colors["wall"]
+        elif tile_name == "FLOOR":
+            return self.colors["floor"]
+        elif tile_name == "DOOR":
+            return self.colors["door"]
+        elif tile_name in ["STAIRS_DOWN", "STAIRS_UP"]:
+            return self.colors["floor"]  # Base color, special rendering handled elsewhere
+        else:
+            return self.colors["background"]
+    
+    def draw_collectible(self, collectible, normal=True):
+        """Draw a collectible item, optionally darkened"""
+        collectible_rect = pygame.Rect(
+            collectible.x * self.tile_size + 3,
+            collectible.y * self.tile_size + 3,
+            self.tile_size - 6,
+            self.tile_size - 6
+        )
+        
+        # Choose color based on item type
+        if collectible.item_type == "health_potion":
+            color = self.colors["health_potion"]
+        else:  # treasure
+            color = self.colors["treasure"]
+        
+        # Darken if not currently visible
+        if not normal:
+            color = tuple(c // 3 for c in color)
+            
+        pygame.draw.ellipse(self.screen, color, collectible_rect)
+        border_color = (255, 255, 255) if normal else (85, 85, 85)
+        pygame.draw.ellipse(self.screen, border_color, collectible_rect, 2)
+    
+    def render_ui(self, level_data):
+        """Render the user interface"""
         ui_y = self.map_height * self.tile_size + 10
         
         # Title
@@ -743,7 +1025,7 @@ class MonsterDungeonGame:
         if self.game_over:
             title_text = "VICTORY!" if self.victory else "GAME OVER!"
         else:
-            title_text = f"Dungeon Explorer with Monsters - {self.current_theme.title()} Theme"
+            title_text = f"Dungeon Explorer - Level {self.level_manager.current_level} - {self.current_theme.title()} Theme"
         
         title_surface = self.title_font.render(title_text, True, title_color)
         self.screen.blit(title_surface, (10, ui_y))
@@ -753,18 +1035,19 @@ class MonsterDungeonGame:
         
         # Stats
         stats_y = ui_y + 60
-        active_treasures = len([c for c in self.collectibles if not c.collected])
         
-        # Count treasures and potions separately
-        treasure_count = sum(1 for c in self.collectibles if c.item_type == "treasure")
-        potion_count = sum(1 for c in self.collectibles if c.item_type == "health_potion" and not c.collected)
+        # Count treasures and potions separately for this level
+        treasure_count = sum(1 for c in level_data.collectibles if c.item_type == "treasure")
+        collected_treasures = sum(1 for c in level_data.collectibles if c.item_type == "treasure" and c.collected)
+        potion_count = sum(1 for c in level_data.collectibles if c.item_type == "health_potion" and not c.collected)
+        alive_monsters = sum(1 for m in level_data.monsters if not m.is_dead)
         
         stats = [
             f"Position: ({self.player.x}, {self.player.y})",
             f"Steps: {self.player.steps_taken}",
-            f"Treasures: {self.player.treasures_collected}/{treasure_count}",
+            f"Level {self.level_manager.current_level} Treasures: {collected_treasures}/{treasure_count}",
             f"Health Potions: {potion_count}",
-            f"Monsters: {len(self.monsters)}"
+            f"Monsters: {alive_monsters}"
         ]
         
         for i, stat in enumerate(stats):
@@ -776,9 +1059,9 @@ class MonsterDungeonGame:
         controls = [
             "WASD/Arrows: Move",
             "F: Attack",
-            "R: New Dungeon",
-            "T: Change Theme",
-            "ESC: Quit"
+            "S: Down Stairs",
+            "W: Up Stairs", 
+            "R: New Game"
         ]
         
         for i, control in enumerate(controls):
@@ -786,10 +1069,10 @@ class MonsterDungeonGame:
             if i == 1 and self.waiting_for_direction:  # Highlight attack control when waiting for direction
                 color = (255, 255, 0)
             text_surface = self.font.render(control, True, color)
-            self.screen.blit(text_surface, (10 + (i % 3) * 180, controls_y + (i // 3) * 20))
+            self.screen.blit(text_surface, (10 + (i % 3) * 140, controls_y + (i // 3) * 20))
         
         # Monster legend
-        legend_y = controls_y + 25
+        legend_y = controls_y + 45
         legend_text = self.font.render("Monsters: ", True, (255, 255, 255))
         self.screen.blit(legend_text, (10, legend_y))
         
@@ -811,24 +1094,32 @@ class MonsterDungeonGame:
         
         minimap_title = self.font.render("Minimap", True, (255, 255, 255))
         self.screen.blit(minimap_title, (minimap_x + 25, minimap_y - 20))
-        
-        pygame.display.flip()
     
     def run(self):
         """Main game loop"""
-        print("Starting Dungeon Explorer with Combat!")
+        print("Starting Multi-Level Dungeon Explorer!")
         print("Controls:")
         print("  WASD or Arrow Keys - Move player")
         print("  F - Attack (auto-targets single enemy, or choose direction for multiple)")
-        print("  R - Generate new dungeon")
+        print("  S - Go down stairs (when standing on down stairs)")
+        print("  W - Go up stairs (when standing on up stairs)")
+        print("  R - Generate new game")
         print("  T - Change visual theme")
         print("  ESC - Quit game")
-        treasure_count = sum(1 for c in self.collectibles if c.item_type == "treasure")
-        potion_count = sum(1 for c in self.collectibles if c.item_type == "health_potion")
         
-        print(f"Fight the monsters and collect all {treasure_count} treasures!")
-        print(f"Find {potion_count} health potions to restore your health!")
-        print(f"Spawned {len(self.monsters)} monsters in the dungeon")
+        level_data = self.get_current_level_data()
+        treasure_count = sum(1 for c in level_data.collectibles if c.item_type == "treasure")
+        potion_count = sum(1 for c in level_data.collectibles if c.item_type == "health_potion")
+        
+        print(f"Fight monsters and explore multiple levels of the dungeon!")
+        print(f"Level 1 has {treasure_count} treasures and {potion_count} health potions!")
+        print(f"Level 1 has {len(level_data.monsters)} monsters")
+        print("Gameplay Features:")
+        print("  - Multi-level dungeons with stairs for navigation")
+        print("  - Line of sight: only see what's in your field of view")
+        print("  - Fog of war: previously seen areas are darkened")
+        print("  - Doors block line of sight")
+        print("  - Each level has its own monsters, treasures, and layout")
         print("Combat Info:")
         print("  - You start with 100 HP, monsters have 25 HP each")
         print("  - Player attacks: 80% hit chance, 12-20 damage")
@@ -844,7 +1135,7 @@ class MonsterDungeonGame:
         
         pygame.quit()
         if self.victory:
-            print(f"Victory! You collected all treasures in {self.player.steps_taken} steps!")
+            print(f"Victory! You explored the dungeon in {self.player.steps_taken} steps!")
         elif not self.player.is_alive():
             print(f"Game Over! You survived {self.player.steps_taken} steps and collected {self.player.treasures_collected} treasures.")
         else:
