@@ -689,18 +689,29 @@ class MonsterDungeonGame:
         if new_pos:
             # Save current level's fog of war data
             current_data = self.get_current_level_data()
-            current_data.visited_cells = self.visited_cells
-            current_data.last_seen = self.last_seen
+            current_data.visited_cells = self.visited_cells.copy()
+            current_data.last_seen = self.last_seen.copy()
             
             # Move player to new level
             self.player.x, self.player.y = new_pos
             
-            # Load fog of war data for new level
+            # Get new level data
             new_data = self.get_current_level_data()
-            self.visited_cells = getattr(new_data, 'visited_cells', set())
-            self.last_seen = getattr(new_data, 'last_seen', {})
             
-            # Update line of sight for new level
+            # Clear screen completely for level transition
+            self.screen.fill(self.colors["background"])
+            pygame.display.flip()
+            
+            # Load fog of war data for new level
+            # If this is a new level, start with empty fog of war
+            if not hasattr(new_data, 'visited_cells') or not new_data.visited_cells:
+                self.visited_cells = set()
+                self.last_seen = {}
+            else:
+                self.visited_cells = new_data.visited_cells.copy()
+                self.last_seen = new_data.last_seen.copy()
+            
+            # Update line of sight for new level (this will populate initial visibility)
             self.update_line_of_sight()
             
             print(f"You went {direction} to level {self.level_manager.current_level}")
