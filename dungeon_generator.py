@@ -22,6 +22,8 @@ class Monster:
     
     def is_in_room(self, room: 'Room') -> bool:
         """Check if monster is currently in the given room"""
+        if room is None:
+            return False
         return (room.x <= self.x < room.x + room.width and
                 room.y <= self.y < room.y + room.height)
     
@@ -77,19 +79,26 @@ class Monster:
         if self.move_cooldown > 0:
             return
         
-        # Check if monster is in its starting room
-        monster_in_start_room = self.is_in_room(self.start_room)
+        # Check if monster should flee (low health)
+        should_flee = self.hit_points <= (self.max_hit_points * 0.3)  # Flee when at 30% health or less
         
-        # If player is in the same room as the monster, become aggressive
-        if player_room and player_room == self.start_room and monster_in_start_room:
+        # Check if monster is in its starting room (with None check)
+        monster_in_start_room = self.start_room and self.is_in_room(self.start_room)
+        
+        if should_flee:
+            # Flee from player
+            self._flee_from_target(player_x, player_y, dungeon_map)
+        elif player_room and self.start_room and player_room == self.start_room and monster_in_start_room:
+            # If player is in the same room as the monster, become aggressive
             self.aggressive = True
             self.last_player_room = player_room
+            self._move_towards_target(player_x, player_y, dungeon_map)
         elif self.aggressive and player_room != self.last_player_room:
             # Player left the room, become less aggressive
             self.aggressive = False
-        
-        if self.aggressive:
-            # Move towards player
+            self._random_movement(dungeon_map, player_x, player_y)
+        elif self.aggressive:
+            # Continue being aggressive if still in same room situation
             self._move_towards_target(player_x, player_y, dungeon_map)
         else:
             # Random movement, preferring to stay in starting room
@@ -128,6 +137,33 @@ class Monster:
         """Check if monster can move to a position"""
         return dungeon_map.is_walkable(x, y)
     
+    def _flee_from_target(self, target_x: int, target_y: int, dungeon_map):
+        """Move away from a target (fleeing behavior)"""
+        dx = 0
+        dy = 0
+        
+        # Move in opposite direction from target
+        if target_x > self.x:
+            dx = -1
+        elif target_x < self.x:
+            dx = 1
+        
+        if target_y > self.y:
+            dy = -1
+        elif target_y < self.y:
+            dy = 1
+        
+        # Try to move away
+        new_x = self.x + dx
+        new_y = self.y + dy
+        
+        if self._can_move_to(new_x, new_y, dungeon_map):
+            self.x = new_x
+            self.y = new_y
+        else:
+            # If can't flee in preferred direction, try random movement
+            self._random_movement(dungeon_map, target_x, target_y)
+    
     def _random_movement(self, dungeon_map, player_x: int, player_y: int):
         """Random movement, preferring to stay in starting room"""
         directions = [(0, 1), (0, -1), (1, 0), (-1, 0)]
@@ -142,14 +178,20 @@ class Monster:
                 continue
             
             if self._can_move_to(new_x, new_y, dungeon_map):
-                # Prefer to stay in starting room if possible
-                new_room_contains = (self.start_room.x <= new_x < self.start_room.x + self.start_room.width and
-                                   self.start_room.y <= new_y < self.start_room.y + self.start_room.height)
-                current_room_contains = self.is_in_room(self.start_room)
-                
-                # If we're in our room and the new position is also in our room, move there
-                # If we're outside our room, try to get back in
-                if new_room_contains or not current_room_contains:
+                # Prefer to stay in starting room if possible (but handle None room)
+                if self.start_room:
+                    new_room_contains = (self.start_room.x <= new_x < self.start_room.x + self.start_room.width and
+                                       self.start_room.y <= new_y < self.start_room.y + self.start_room.height)
+                    current_room_contains = self.is_in_room(self.start_room)
+                    
+                    # If we're in our room and the new position is also in our room, move there
+                    # If we're outside our room, try to get back in
+                    if new_room_contains or not current_room_contains:
+                        self.x = new_x
+                        self.y = new_y
+                        break
+                else:
+                    # No start room, just move to any valid position
                     self.x = new_x
                     self.y = new_y
                     break
