@@ -8,7 +8,11 @@ import pygame
 import sys
 import random
 import os
-from dungeon_generator import DungeonGenerator, Monster
+import json
+import argparse
+import pickle
+import datetime
+from dungeon_generator import DungeonGenerator, Monster, Room
 
 # Try to import py_aseprite, fall back to None if not available
 try:
@@ -527,6 +531,209 @@ class MonsterDungeonGame:
         """Get the current level data"""
         return self.level_manager.get_current_level_data()
     
+    def save_game(self, filename=None):
+        """Save the current game state to a file"""
+        if filename is None:
+            # Generate auto-save filename with timestamp
+            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"savegame_{timestamp}.pkl"
+        
+        # Create saves directory if it doesn't exist
+        os.makedirs("saves", exist_ok=True)
+        filepath = os.path.join("saves", filename)
+        
+        # Prepare game state for serialization
+        game_state = {
+            'version': '1.0',
+            'timestamp': datetime.datetime.now().isoformat(),
+            'map_width': self.map_width,
+            'map_height': self.map_height,
+            'current_level': self.level_manager.current_level,
+            'player_data': {
+                'x': self.player.x,
+                'y': self.player.y,
+                'prev_x': self.player.prev_x,
+                'prev_y': self.player.prev_y,
+                'treasures_collected': self.player.treasures_collected,
+                'steps_taken': self.player.steps_taken,
+                'health': self.player.health,
+                'max_health': self.player.max_health,
+                'attack_mode': self.player.attack_mode,
+                'attack_cooldown': self.player.attack_cooldown
+            },
+            'levels': {},
+            'global_state': {
+                'visited_cells': list(self.visited_cells),
+                'last_seen': self.last_seen,
+                'show_fog_of_war': self.show_fog_of_war,
+                'game_over': self.game_over,
+                'victory': self.victory
+            }
+        }
+        
+        # Save all generated levels
+        for level_num, level_data in self.level_manager.levels.items():
+            game_state['levels'][level_num] = {
+                'level_number': level_data.level_number,
+                'dungeon_map': level_data.dungeon_map.dungeon_map.tolist(),
+                'player_start_pos': level_data.player_start_pos,
+                'visited_cells': list(level_data.visited_cells),
+                'last_seen': level_data.last_seen,
+                'monsters': [
+                    {
+                        'x': monster.x,
+                        'y': monster.y,
+                        'hit_points': monster.hit_points,
+                        'max_hit_points': monster.max_hit_points,
+                        'monster_type': monster.monster_type,
+                        'is_dead': monster.is_dead,
+                        'last_move_time': getattr(monster, 'last_move_time', 0),
+                        'move_cooldown': getattr(monster, 'move_cooldown', 0),
+                        'attack_cooldown': getattr(monster, 'attack_cooldown', 0),
+                        'aggressive': getattr(monster, 'aggressive', False),
+                        'target_x': getattr(monster, 'target_x', monster.x),
+                        'target_y': getattr(monster, 'target_y', monster.y)
+                    }
+                    for monster in level_data.monsters
+                ],
+                'collectibles': [
+                    {
+                        'x': collectible.x,
+                        'y': collectible.y,
+                        'item_type': collectible.item_type,
+                        'collected': collectible.collected
+                    }
+                    for collectible in level_data.collectibles
+                ]
+            }
+        
+        try:
+            with open(filepath, 'wb') as f:
+                pickle.dump(game_state, f)
+            print(f"Game saved to {filepath}")
+            return filepath
+        except Exception as e:
+            print(f"Error saving game: {e}")
+            return None
+    
+    def load_game(self, filename):
+        """Load a game state from a file"""
+        filepath = filename
+        if not os.path.exists(filepath):
+            # Try in saves directory
+            filepath = os.path.join("saves", filename)
+            if not os.path.exists(filepath):
+                print(f"Save file not found: {filename}")
+                return False
+        
+        try:
+            with open(filepath, 'rb') as f:
+                game_state = pickle.load(f)
+            
+            # Verify version compatibility
+            if game_state.get('version') != '1.0':
+                print(f"Warning: Save file version {game_state.get('version')} may not be compatible")
+            
+            # Restore game dimensions
+            self.map_width = game_state['map_width']
+            self.map_height = game_state['map_height']
+            
+            # Create new level manager
+            self.level_manager = LevelManager(self.map_width, self.map_height)
+            self.level_manager.current_level = game_state['current_level']
+            
+            # Restore player
+            player_data = game_state['player_data']
+            self.player = EnhancedPlayer(player_data['x'], player_data['y'])
+            self.player.prev_x = player_data['prev_x']
+            self.player.prev_y = player_data['prev_y']
+            self.player.treasures_collected = player_data['treasures_collected']
+            self.player.steps_taken = player_data['steps_taken']
+            self.player.health = player_data['health']
+            self.player.max_health = player_data['max_health']
+            self.player.attack_mode = player_data['attack_mode']
+            self.player.attack_cooldown = player_data['attack_cooldown']
+            
+            # Restore global state
+            global_state = game_state['global_state']
+            self.visited_cells = set(tuple(cell) for cell in global_state['visited_cells'])
+            self.last_seen = global_state['last_seen']
+            self.show_fog_of_war = global_state['show_fog_of_war']
+            self.game_over = global_state['game_over']
+            self.victory = global_state['victory']
+            
+            # Restore all levels
+            for level_num, level_state in game_state['levels'].items():
+                # Recreate dungeon map
+                import numpy as np
+                dungeon_array = np.array(level_state['dungeon_map'])
+                dungeon_map = DungeonGenerator(self.map_width, self.map_height)
+                dungeon_map.dungeon_map = dungeon_array
+                
+                # Recreate monsters
+                monsters = []
+                for monster_data in level_state['monsters']:
+                    # Create a basic monster object without the room requirement
+                    monster = Monster.__new__(Monster)  # Create without calling __init__
+                    monster.x = monster_data['x']
+                    monster.y = monster_data['y']
+                    monster.monster_type = monster_data['monster_type']
+                    monster.hit_points = monster_data['hit_points']
+                    monster.max_hit_points = monster_data['max_hit_points']
+                    monster.is_dead = monster_data['is_dead']
+                    monster.last_move_time = monster_data.get('last_move_time', 0)
+                    monster.move_cooldown = monster_data.get('move_cooldown', 0)
+                    monster.attack_cooldown = monster_data.get('attack_cooldown', 0)
+                    monster.aggressive = monster_data.get('aggressive', False)
+                    monster.target_x = monster_data.get('target_x', monster.x)
+                    monster.target_y = monster_data.get('target_y', monster.y)
+                    monster.last_player_room = None
+                    
+                    # Find the room that contains this monster
+                    monster.start_room = None
+                    for room in dungeon_map.rooms:
+                        if room.contains_position(monster.x, monster.y):
+                            monster.start_room = room
+                            break
+                    
+                    # If no room found, create a dummy room to prevent crashes
+                    if monster.start_room is None:
+                        monster.start_room = Room(monster.x, monster.y, 1, 1)
+                    
+                    monsters.append(monster)
+                
+                # Recreate collectibles
+                collectibles = []
+                for collectible_data in level_state['collectibles']:
+                    collectible = Collectible(
+                        collectible_data['x'],
+                        collectible_data['y'],
+                        collectible_data['item_type']
+                    )
+                    collectible.collected = collectible_data['collected']
+                    collectibles.append(collectible)
+                
+                # Create level data
+                level_data = LevelData(
+                    level_state['level_number'],
+                    dungeon_map,
+                    monsters,
+                    collectibles,
+                    level_state['player_start_pos'],
+                    set(tuple(cell) for cell in level_state['visited_cells']),
+                    level_state['last_seen']
+                )
+                
+                self.level_manager.levels[int(level_num)] = level_data
+            
+            print(f"Game loaded from {filepath}")
+            print(f"Loaded at level {self.level_manager.current_level} with {self.player.health}/{self.player.max_health} HP")
+            return True
+            
+        except Exception as e:
+            print(f"Error loading game: {e}")
+            return False
+    
     def update_line_of_sight(self):
         """Update line of sight and fog of war"""
         if not self.player:
@@ -610,6 +817,12 @@ class MonsterDungeonGame:
                     self.try_stairs("up")
                 elif event.key == pygame.K_t:
                     self.cycle_theme()
+                elif (event.key == pygame.K_s and 
+                      pygame.key.get_pressed()[pygame.K_LCTRL]):
+                    # Ctrl+S to manually save
+                    filename = self.save_game()
+                    if filename:
+                        self.console_print("Game saved!")
                 elif event.key == pygame.K_g:
                     # Toggle fog of war
                     self.show_fog_of_war = not self.show_fog_of_war
@@ -739,6 +952,9 @@ class MonsterDungeonGame:
         new_pos = self.level_manager.change_level(direction, (self.player.x, self.player.y))
         
         if new_pos:
+            # Auto-save before level change
+            self.save_game()
+            
             # Move player to new level
             self.player.x, self.player.y = new_pos
             
@@ -1464,6 +1680,7 @@ class MonsterDungeonGame:
             "PgDn: Down Stairs",
             "PgUp: Up Stairs",
             "R: New Game",
+            "Ctrl+S: Save",
             "G: Toggle Fog"
         ]
         
@@ -1510,9 +1727,12 @@ class MonsterDungeonGame:
         print("  PgDn - Go down stairs (when standing on down stairs)")
         print("  PgUp - Go up stairs (when standing on up stairs)")
         print("  R - Generate new game")
+        print("  Ctrl+S - Save game")
         print("  T - Change visual theme")
         print("  G - Toggle fog of war")
         print("  ESC - Quit game")
+        print("Command Line:")
+        print("  --load <filename> - Load a saved game")
         
         level_data = self.get_current_level_data()
         treasure_count = sum(1 for c in level_data.collectibles if c.item_type == "treasure")
@@ -1553,7 +1773,24 @@ class MonsterDungeonGame:
 
 def main():
     """Main function to start the monster game"""
+    parser = argparse.ArgumentParser(description='Dungeon Explorer Game')
+    parser.add_argument('--load', type=str, help='Load a saved game file')
+    
+    args = parser.parse_args()
+    
     game = MonsterDungeonGame()
+    
+    if args.load:
+        # Try to load the specified save file
+        if game.load_game(args.load):
+            print("Game loaded successfully!")
+        else:
+            print("Failed to load game, starting new game...")
+            game.initialize_first_level()
+    else:
+        # Start new game normally
+        pass  # initialization already done in __init__
+    
     game.run()
 
 
