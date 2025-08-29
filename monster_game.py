@@ -448,6 +448,10 @@ class MonsterDungeonGame:
         self.victory = False
         self.waiting_for_direction = False  # For multi-target attack mode
         
+        # Movement timing for continuous movement
+        self.move_delay = 150  # milliseconds between moves when holding key
+        self.last_move_time = 0
+        
         # Fog of war
         self.visited_cells = set()  # Cells that have been seen
         self.last_seen = {}  # What was last seen in each cell
@@ -616,8 +620,8 @@ class MonsterDungeonGame:
                     elif status == "miss":
                         print(f"You missed the {target_monster.monster_type}!")
                         
-                elif not self.game_over:
-                    # Handle movement or directional attack
+                elif not self.game_over and self.waiting_for_direction:
+                    # Handle directional attack after F key
                     dx, dy = 0, 0
                     if event.key == pygame.K_UP or event.key == pygame.K_w:
                         dy = -1
@@ -629,28 +633,51 @@ class MonsterDungeonGame:
                         dx = 1
                     
                     if dx != 0 or dy != 0:
-                        if self.waiting_for_direction:
-                            # Directional attack after F key
-                            self.waiting_for_direction = False
-                            level_data = self.get_current_level_data()
-                            target_monster, damage, killed, status = self.player._perform_attack(dx, dy, level_data.monsters)
-                            
-                            if status == "hit":
-                                if killed:
-                                    print(f"You killed the {target_monster.monster_type}! Dealt {damage} damage.")
-                                else:
-                                    print(f"You hit the {target_monster.monster_type} for {damage} damage! ({target_monster.hit_points}/{target_monster.max_hit_points} HP)")
-                            elif status == "miss":
-                                print(f"You missed the {target_monster.monster_type}!")
-                            elif status == "no_target":
-                                print("No target in that direction!")
-                        else:
-                            # Normal movement
-                            level_data = self.get_current_level_data()
-                            if self.player.move(dx, dy, level_data.dungeon_map, level_data.monsters):
-                                self.check_collectibles()
-                                self.update_line_of_sight()
-                                self.check_stairs()
+                        # Directional attack after F key
+                        self.waiting_for_direction = False
+                        level_data = self.get_current_level_data()
+                        target_monster, damage, killed, status = self.player._perform_attack(dx, dy, level_data.monsters)
+                        
+                        if status == "hit":
+                            if killed:
+                                print(f"You killed the {target_monster.monster_type}! Dealt {damage} damage.")
+                            else:
+                                print(f"You hit the {target_monster.monster_type} for {damage} damage! ({target_monster.hit_points}/{target_monster.max_hit_points} HP)")
+                        elif status == "miss":
+                            print(f"You missed the {target_monster.monster_type}!")
+                        elif status == "no_target":
+                            print("No target in that direction!")
+    
+    def handle_continuous_movement(self):
+        """Handle continuous movement when keys are held down"""
+        if self.game_over or self.waiting_for_direction:
+            return
+            
+        current_time = pygame.time.get_ticks()
+        if current_time - self.last_move_time < self.move_delay:
+            return
+            
+        keys = pygame.key.get_pressed()
+        dx, dy = 0, 0
+        
+        # Check for movement keys
+        if keys[pygame.K_UP] or keys[pygame.K_w]:
+            dy = -1
+        elif keys[pygame.K_DOWN] or keys[pygame.K_s]:
+            dy = 1
+        elif keys[pygame.K_LEFT] or keys[pygame.K_a]:
+            dx = -1
+        elif keys[pygame.K_RIGHT] or keys[pygame.K_d]:
+            dx = 1
+        
+        # Only move if a direction key is pressed and enough time has passed
+        if (dx != 0 or dy != 0):
+            level_data = self.get_current_level_data()
+            if self.player.move(dx, dy, level_data.dungeon_map, level_data.monsters):
+                self.check_collectibles()
+                self.update_line_of_sight()
+                self.check_stairs()
+                self.last_move_time = current_time
     
     def _get_direction_name(self, dx: int, dy: int) -> str:
         """Convert direction vector to readable name"""
@@ -1175,6 +1202,7 @@ class MonsterDungeonGame:
         
         while self.running:
             self.handle_events()
+            self.handle_continuous_movement()
             self.update_monsters()
             self.render()
             self.clock.tick(60)  # 60 FPS
