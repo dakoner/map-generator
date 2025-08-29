@@ -433,10 +433,11 @@ class DungeonGenerator:
         return self.dungeon_map[y, x] in [self.WALL, self.DOOR]
     
     def calculate_line_of_sight(self, player_x: int, player_y: int, 
-                               sight_range: int = 8) -> set:
+                               sight_range: int = 8, return_rays: bool = False) -> set:
         """Calculate all positions visible from player position using ray casting"""
         visible_positions = set()
         visible_positions.add((player_x, player_y))
+        ray_paths = []
         
         # Cast rays in multiple directions
         for angle in range(0, 360, 2):  # Every 2 degrees for good coverage
@@ -446,11 +447,16 @@ class DungeonGenerator:
                       __import__('math').sin(__import__('math').radians(angle)))
             
             # Use Bresenham's line algorithm to trace the ray
-            visible_positions.update(
-                self._bresenham_line(player_x, player_y, 
-                                   player_x + dx, player_y + dy)
-            )
+            ray_points = self._bresenham_line(player_x, player_y, 
+                                           player_x + dx, player_y + dy)
+            visible_positions.update(ray_points)
+            
+            # Store the ray path if requested
+            if return_rays:
+                ray_paths.append(ray_points)
         
+        if return_rays:
+            return visible_positions, ray_paths
         return visible_positions
     
     def _bresenham_line(self, x0: int, y0: int, x1: int, y1: int) -> list:

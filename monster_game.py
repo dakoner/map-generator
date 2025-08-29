@@ -455,6 +455,7 @@ class MonsterDungeonGame:
         # Fog of war
         self.visited_cells = set()  # Cells that have been seen
         self.last_seen = {}  # What was last seen in each cell
+        self.show_fog_of_war = True  # Global toggle for fog of war visibility
         
         # Generate initial level and place player
         self.initialize_first_level()
@@ -594,6 +595,11 @@ class MonsterDungeonGame:
                     self.try_stairs("up")
                 elif event.key == pygame.K_t:
                     self.cycle_theme()
+                elif event.key == pygame.K_g:
+                    # Toggle fog of war
+                    self.show_fog_of_war = not self.show_fog_of_war
+                    status = "enabled" if self.show_fog_of_war else "disabled"
+                    print(f"Fog of war {status}")
                 elif event.key == pygame.K_f and not self.game_over:
                     # F key - immediate attack
                     level_data = self.get_current_level_data()
@@ -914,16 +920,45 @@ class MonsterDungeonGame:
         health_text = self.font.render(f"Health: {self.player.health}/{self.player.max_health}", True, (255, 255, 255))
         self.screen.blit(health_text, (x, y - 20))
     
+    def draw_sight_rays(self, ray_paths):
+        """Draw the line of sight rays as faint gray transparent lines"""
+        if not ray_paths:
+            return
+            
+        # Create a surface for drawing transparent lines
+        ray_surface = pygame.Surface((self.screen_width, self.screen_height))
+        ray_surface.set_alpha(30)  # Very transparent (0-255, lower = more transparent)
+        ray_surface.fill((0, 0, 0))  # Fill with black (transparent background)
+        ray_surface.set_colorkey((0, 0, 0))  # Make black transparent
+        
+        # Draw each ray path
+        for ray_path in ray_paths:
+            if len(ray_path) > 1:  # Need at least 2 points to draw a line
+                points = []
+                for x, y in ray_path:
+                    # Convert to screen coordinates (center of tile)
+                    screen_x = x * self.tile_size + self.tile_size // 2
+                    screen_y = y * self.tile_size + self.tile_size // 2
+                    points.append((screen_x, screen_y))
+                
+                # Draw the ray as a series of connected lines
+                if len(points) > 1:
+                    pygame.draw.lines(ray_surface, (160, 160, 160), False, points, 1)
+        
+        # Blit the transparent ray surface onto the main screen
+        self.screen.blit(ray_surface, (0, 0))
+
     def render(self):
         """Render the game with fog of war"""
         self.screen.fill(self.colors["background"])
         
         level_data = self.get_current_level_data()
         
-        # Calculate current line of sight
-        visible_cells = level_data.dungeon_map.calculate_line_of_sight(
-            self.player.x, self.player.y, sight_range=8
+        # Calculate current line of sight and get ray paths for visualization
+        result = level_data.dungeon_map.calculate_line_of_sight(
+            self.player.x, self.player.y, sight_range=8, return_rays=True
         )
+        visible_cells, ray_paths = result
         
         # Draw dungeon map with fog of war
         for y in range(self.map_height):
@@ -952,15 +987,17 @@ class MonsterDungeonGame:
                         pygame.draw.rect(self.screen, (255, 165, 0), rect)
                         pygame.draw.rect(self.screen, (255, 255, 255), rect, 2)
                         
-                elif (x, y) in self.visited_cells:
-                    # Previously seen - draw darkened
+                elif self.show_fog_of_war and (x, y) in self.visited_cells:
+                    # Previously seen - draw with fog of war effect
                     if (x, y) in self.last_seen:
                         tile = self.last_seen[(x, y)]['tile']
                         if tile != "WALL":
                             color = self.get_tile_color_from_string(tile)
-                            # Darken the color
-                            darkened_color = tuple(c // 3 for c in color)
-                            pygame.draw.rect(self.screen, darkened_color, rect)
+                            # Use darker but more distinct fog color (not just darkened)
+                            fog_color = tuple(max(20, c // 4) for c in color)
+                            # Add a slight blue tint to make it more distinct from walls
+                            fog_color = (fog_color[0], fog_color[1], min(255, fog_color[2] + 30))
+                            pygame.draw.rect(self.screen, fog_color, rect)
                 # Unexplored cells remain black (background color)
         
         # Draw collectibles (only if visible or last seen)
@@ -971,10 +1008,11 @@ class MonsterDungeonGame:
                 if collectible_pos in visible_cells:
                     # Currently visible - draw normally
                     self.draw_collectible(collectible, normal=True)
-                elif (collectible_pos in self.visited_cells and 
+                elif (self.show_fog_of_war and 
+                      collectible_pos in self.visited_cells and 
                       collectible_pos in self.last_seen and
                       self.last_seen[collectible_pos].get('collectible') == collectible.item_type):
-                    # Last seen - draw darkened
+                    # Last seen - draw darkened (only if fog of war is enabled)
                     self.draw_collectible(collectible, normal=False)
         
         # Draw monsters (only if currently visible)
@@ -1047,6 +1085,9 @@ class MonsterDungeonGame:
                     3, 3
                 )
                 pygame.draw.rect(self.screen, (255, 165, 0), cooldown_rect)
+        
+        # Draw line of sight rays (faint gray transparent lines)
+        self.draw_sight_rays(ray_paths)
         
         # Draw UI
         self.render_ui(level_data)
@@ -1178,6 +1219,7 @@ class MonsterDungeonGame:
         print("  W - Go up stairs (when standing on up stairs)")
         print("  R - Generate new game")
         print("  T - Change visual theme")
+        print("  G - Toggle fog of war")
         print("  ESC - Quit game")
         
         level_data = self.get_current_level_data()
