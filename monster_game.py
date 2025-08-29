@@ -950,6 +950,83 @@ class MonsterDungeonGame:
             self.screen.fill(self.colors["background"])
             pygame.display.flip()
 
+    def draw_stairs_arrow(self, level_data):
+        """Draw an arrow pointing towards the down stairs location"""
+        # Find the down stairs position
+        stairs_x, stairs_y = None, None
+        for y in range(self.map_height):
+            for x in range(self.map_width):
+                tile = level_data.dungeon_map.dungeon_map[y, x]
+                if tile == level_data.dungeon_map.STAIRS_DOWN:
+                    stairs_x, stairs_y = x, y
+                    break
+            if stairs_x is not None:
+                break
+        
+        if stairs_x is None:
+            return  # No down stairs found
+        
+        # Calculate direction from player to stairs
+        dx = stairs_x - self.player.x
+        dy = stairs_y - self.player.y
+        
+        # Skip if player is on or very close to stairs
+        if abs(dx) <= 1 and abs(dy) <= 1:
+            return
+        
+        # Normalize the direction for the arrow
+        import math
+        distance = math.sqrt(dx*dx + dy*dy)
+        if distance == 0:
+            return
+        
+        # Calculate arrow position (top-right corner of screen)
+        arrow_center_x = self.screen_width - 60
+        arrow_center_y = 60
+        
+        # Calculate arrow direction (unit vector)
+        unit_x = dx / distance
+        unit_y = dy / distance
+        
+        # Arrow size
+        arrow_length = 30
+        arrow_width = 20
+        
+        # Calculate arrow tip
+        tip_x = arrow_center_x + unit_x * arrow_length
+        tip_y = arrow_center_y + unit_y * arrow_length
+        
+        # Calculate arrow base points (perpendicular to direction)
+        base_x = arrow_center_x - unit_x * arrow_length * 0.5
+        base_y = arrow_center_y - unit_y * arrow_length * 0.5
+        
+        # Calculate perpendicular vector for arrow width
+        perp_x = -unit_y * arrow_width * 0.5
+        perp_y = unit_x * arrow_width * 0.5
+        
+        # Arrow points
+        points = [
+            (tip_x, tip_y),  # Tip
+            (base_x + perp_x, base_y + perp_y),  # Base left
+            (base_x - perp_x, base_y - perp_y),  # Base right
+        ]
+        
+        # Draw arrow background circle for visibility
+        pygame.draw.circle(self.screen, (0, 0, 0),
+                           (arrow_center_x, arrow_center_y), 35, 0)
+        pygame.draw.circle(self.screen, (255, 255, 255),
+                           (arrow_center_x, arrow_center_y), 35, 2)
+        
+        # Draw the arrow
+        pygame.draw.polygon(self.screen, (255, 255, 0), points)
+        pygame.draw.polygon(self.screen, (0, 0, 0), points, 2)
+        
+        # Add "DOWN" text below the arrow
+        text_surface = self.font.render("DOWN", True, (255, 255, 255))
+        text_rect = text_surface.get_rect(
+            center=(arrow_center_x, arrow_center_y + 45))
+        self.screen.blit(text_surface, text_rect)
+
     def render(self):
         """Render the game with fog of war"""
         self.screen.fill(self.colors["background"])
@@ -1090,6 +1167,9 @@ class MonsterDungeonGame:
         
         # Draw line of sight rays (faint gray transparent lines)
         self.draw_sight_rays(ray_paths)
+        
+        # Draw direction arrow pointing to stairs down
+        self.draw_stairs_arrow(level_data)
         
         # Draw UI
         self.render_ui(level_data)
