@@ -41,19 +41,20 @@ class Monster:
         return self.attack_cooldown <= 0 and not self.is_dead
     
     def attack_player(self, player_x: int, player_y: int) -> tuple:
-        """Attempt to attack player if adjacent. Returns (hit, damage)"""
+        """Attempt to attack player if adjacent in cardinal directions only. Returns (hit, damage)"""
         if self.is_dead or not self.can_attack():
             return (False, 0)
         
-        # Check if player is adjacent (not overlapping, just adjacent)
-        dx = abs(self.x - player_x)
-        dy = abs(self.y - player_y)
+        # Check if player is adjacent in cardinal directions only (no diagonals)
+        dx = self.x - player_x
+        dy = self.y - player_y
         
-        # Adjacent means exactly 1 cell away in either direction (including diagonals)
-        # but not in the same position
-        is_adjacent = (dx <= 1 and dy <= 1 and (dx + dy) > 0 and not (dx == 0 and dy == 0))
+        # Adjacent means exactly 1 cell away in cardinal directions only
+        # (up, down, left, right) - no diagonals
+        is_adjacent_cardinal = ((abs(dx) == 1 and dy == 0) or 
+                               (dx == 0 and abs(dy) == 1))
         
-        if is_adjacent:
+        if is_adjacent_cardinal:
             self.attack_cooldown = 30  # 30 frame cooldown
             # 70% hit chance for monsters
             if random.random() < 0.7:

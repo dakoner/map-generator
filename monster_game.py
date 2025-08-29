@@ -209,13 +209,14 @@ class EnhancedPlayer:
         new_x = self.x + dx
         new_y = self.y + dy
         
+        # Check if there's a monster in the target position for attack
+        if monsters:
+            for monster in monsters:
+                if not monster.is_dead and monster.x == new_x and monster.y == new_y:
+                    # There's a monster here - this becomes an attack instead of movement
+                    return self._perform_attack(dx, dy, monsters)
+        
         if dungeon_map.is_walkable(new_x, new_y):
-            # Check if position is occupied by a living monster
-            if monsters:
-                for monster in monsters:
-                    if not monster.is_dead and monster.x == new_x and monster.y == new_y:
-                        return False  # Can't move into monster
-            
             self.prev_x = self.x
             self.prev_y = self.y
             self.x = new_x
@@ -457,8 +458,20 @@ class MonsterDungeonGame:
         self.last_seen = {}  # What was last seen in each cell
         self.show_fog_of_war = True  # Global toggle for fog of war visibility
         
+        # Console system for displaying messages
+        self.console_buffer = []  # Store last 5 messages
+        self.max_console_lines = 5
+        
         # Generate initial level and place player
         self.initialize_first_level()
+    
+    def console_print(self, message):
+        """Add a message to the console buffer and print to terminal"""
+        print(message)  # Still print to terminal
+        self.console_buffer.append(message)
+        # Keep only the last N messages
+        if len(self.console_buffer) > self.max_console_lines:
+            self.console_buffer.pop(0)
     
     def load_sprites(self):
         """Load sprites from PNG files (Aseprite files can be used as source but we load PNG exports)"""
@@ -469,7 +482,7 @@ class MonsterDungeonGame:
             'player': 'soldier',  # Use soldier.png for player
             'monster': 'orc'      # Use orc.png for all monsters
         }
-        
+      
         for sprite_name, file_name in sprite_files.items():
             sprite_surface = None
             
@@ -589,10 +602,10 @@ class MonsterDungeonGame:
                     self.running = False
                 elif event.key == pygame.K_r:
                     self.generate_new_dungeon()
-                elif event.key == pygame.K_s and not self.game_over:
+                elif event.key == pygame.K_PAGEDOWN and not self.game_over:
                     # Try to go down stairs
                     self.try_stairs("down")
-                elif event.key == pygame.K_w and not self.game_over:
+                elif event.key == pygame.K_PAGEUP and not self.game_over:
                     # Try to go up stairs  
                     self.try_stairs("up")
                 elif event.key == pygame.K_t:
@@ -601,60 +614,64 @@ class MonsterDungeonGame:
                     # Toggle fog of war
                     self.show_fog_of_war = not self.show_fog_of_war
                     status = "enabled" if self.show_fog_of_war else "disabled"
-                    print(f"Fog of war {status}")
+                    self.console_print(f"Fog of war {status}")
                 elif event.key == pygame.K_f and not self.game_over:
-                    # F key - immediate attack
-                    level_data = self.get_current_level_data()
-                    target_monster, damage, killed, status = self.player.immediate_attack(level_data.monsters)
+                    # F key no longer used for attack - attacks are now directional movement
+                    self.console_print("Attack by moving into monsters with arrow keys!")
+                elif not self.game_over:
+                    # Handle movement (and potential attacks)
+                    self.handle_movement_key(event)
+
+    def handle_movement_key(self, event):
+        """Handle movement keys - move or attack if monster in direction"""
+        dx, dy = 0, 0
+        if event.key == pygame.K_UP:
+            dy = -1
+        elif event.key == pygame.K_DOWN:
+            dy = 1
+        elif event.key == pygame.K_LEFT:
+            dx = -1
+        elif event.key == pygame.K_RIGHT:
+            dx = 1
+        
+        if dx != 0 or dy != 0:
+            level_data = self.get_current_level_data()
+            target_x = self.player.x + dx
+            target_y = self.player.y + dy
+            
+            # Check if there's a monster at the target position
+            target_monster = None
+            for monster in level_data.monsters:
+                if (not monster.is_dead and 
+                    monster.x == target_x and monster.y == target_y):
+                    target_monster = monster
+                    break
+            
+            if target_monster:
+                # Attack the monster
+                if self.player.can_attack():
+                    result = self.player._perform_attack(dx, dy, level_data.monsters)
+                    target_monster, damage, killed, status = result
                     
-                    if status == "on_cooldown":
-                        print("Attack on cooldown!")
-                    elif status == "no_targets":
-                        print("No adjacent enemies to attack!")
-                    elif status == "multiple_targets":
-                        # Multiple targets - wait for direction input
-                        self.waiting_for_direction = True
-                        adjacent = self.player.get_adjacent_monsters(level_data.monsters)
-                        directions = []
-                        for monster, dx, dy in adjacent:
-                            dir_name = self._get_direction_name(dx, dy)
-                            directions.append(f"{dir_name}: {monster.monster_type}")
-                        print(f"Multiple targets! Choose direction: {', '.join(directions)}")
-                    elif status == "hit":
+                    if status == "hit":
                         if killed:
-                            print(f"You killed the {target_monster.monster_type}! Dealt {damage} damage.")
+                            self.console_print(f"You killed the {target_monster.monster_type}! Dealt {damage} damage.")
                         else:
-                            print(f"You hit the {target_monster.monster_type} for {damage} damage! ({target_monster.hit_points}/{target_monster.max_hit_points} HP)")
+                            self.console_print(f"You hit the {target_monster.monster_type} for {damage} damage! ({target_monster.hit_points}/{target_monster.max_hit_points} HP)")
                     elif status == "miss":
-                        print(f"You missed the {target_monster.monster_type}!")
-                        
-                elif not self.game_over and self.waiting_for_direction:
-                    # Handle directional attack after F key
-                    dx, dy = 0, 0
-                    if event.key == pygame.K_UP or event.key == pygame.K_w:
-                        dy = -1
-                    elif event.key == pygame.K_DOWN or event.key == pygame.K_s:
-                        dy = 1
-                    elif event.key == pygame.K_LEFT or event.key == pygame.K_a:
-                        dx = -1
-                    elif event.key == pygame.K_RIGHT or event.key == pygame.K_d:
-                        dx = 1
-                    
-                    if dx != 0 or dy != 0:
-                        # Directional attack after F key
-                        self.waiting_for_direction = False
-                        level_data = self.get_current_level_data()
-                        target_monster, damage, killed, status = self.player._perform_attack(dx, dy, level_data.monsters)
-                        
-                        if status == "hit":
-                            if killed:
-                                print(f"You killed the {target_monster.monster_type}! Dealt {damage} damage.")
-                            else:
-                                print(f"You hit the {target_monster.monster_type} for {damage} damage! ({target_monster.hit_points}/{target_monster.max_hit_points} HP)")
-                        elif status == "miss":
-                            print(f"You missed the {target_monster.monster_type}!")
-                        elif status == "no_target":
-                            print("No target in that direction!")
+                        self.console_print(f"You missed the {target_monster.monster_type}!")
+                    # Update move timing to prevent continuous movement from triggering
+                    self.last_move_time = pygame.time.get_ticks()
+                else:
+                    self.console_print("Attack on cooldown!")
+            else:
+                # Normal movement
+                if self.player.move(dx, dy, level_data.dungeon_map, level_data.monsters):
+                    self.check_collectibles()
+                    self.update_line_of_sight()
+                    self.check_stairs()
+                    # Update move timing to prevent continuous movement from double-moving
+                    self.last_move_time = pygame.time.get_ticks()
     
     def handle_continuous_movement(self):
         """Handle continuous movement when keys are held down"""
@@ -669,13 +686,13 @@ class MonsterDungeonGame:
         dx, dy = 0, 0
         
         # Check for movement keys
-        if keys[pygame.K_UP] or keys[pygame.K_w]:
+        if keys[pygame.K_UP]:
             dy = -1
-        elif keys[pygame.K_DOWN] or keys[pygame.K_s]:
+        elif keys[pygame.K_DOWN]:
             dy = 1
-        elif keys[pygame.K_LEFT] or keys[pygame.K_a]:
+        elif keys[pygame.K_LEFT]:
             dx = -1
-        elif keys[pygame.K_RIGHT] or keys[pygame.K_d]:
+        elif keys[pygame.K_RIGHT]:
             dx = 1
         
         # Only move if a direction key is pressed and enough time has passed
@@ -753,11 +770,13 @@ class MonsterDungeonGame:
         
         if tile_value == level_data.dungeon_map.STAIRS_DOWN:
             next_level = self.level_manager.current_level + 1
-            print(f"Stairs going down! (Level {self.level_manager.current_level} -> {next_level}) Press 'S' to descend.")
+            print(f"Stairs down! ({self.level_manager.current_level} -> {next_level})")
+            print("Press 'PgDn' to descend.")
         elif tile_value == level_data.dungeon_map.STAIRS_UP:
             if self.level_manager.current_level > 1:
                 prev_level = self.level_manager.current_level - 1
-                print(f"Stairs going up! (Level {self.level_manager.current_level} -> {prev_level}) Press 'W' to ascend.")
+                print(f"Stairs up! ({self.level_manager.current_level} -> {prev_level})")
+                print("Press 'PgUp' to ascend.")
 
     def check_collectibles(self):
         """Check if player collected any items"""
@@ -771,7 +790,7 @@ class MonsterDungeonGame:
                 
                 if collectible.item_type == "treasure":
                     self.player.treasures_collected += 1
-                    print(f"Treasure collected! Total: {self.player.treasures_collected}")
+                    self.console_print(f"Treasure collected! Total: {self.player.treasures_collected}")
                     
                     # Check if all treasures in this level are collected
                     treasure_count = sum(1 for c in level_data.collectibles if c.item_type == "treasure")
@@ -785,9 +804,9 @@ class MonsterDungeonGame:
                     heal_amount = random.randint(20, 40)
                     actual_healed = self.player.heal(heal_amount)
                     if actual_healed > 0:
-                        print(f"Health potion used! Healed {actual_healed} HP. Health: {self.player.health}/{self.player.max_health}")
+                        self.console_print(f"Health potion used! Healed {actual_healed} HP. Health: {self.player.health}/{self.player.max_health}")
                     else:
-                        print("Health potion used but you're already at full health!")
+                        self.console_print("Health potion used but you're already at full health!")
     
     def update_monsters(self):
         """Update monster AI and handle combat"""
@@ -808,11 +827,11 @@ class MonsterDungeonGame:
             hit, damage = monster.attack_player(self.player.x, self.player.y)
             if hit:
                 self.player.take_damage(damage)
-                print(f"{monster.monster_type.title()} attacks you for {damage} damage! Health: {self.player.health}")
+                self.console_print(f"{monster.monster_type.title()} attacks you for {damage} damage! Health: {self.player.health}")
                 
                 if not self.player.is_alive():
                     self.game_over = True
-                    print("Game Over! You were defeated by monsters!")
+                    self.console_print("Game Over! You were defeated by monsters!")
         
         # Update player state
         self.player.update()
@@ -1375,92 +1394,121 @@ class MonsterDungeonGame:
         pygame.draw.rect(self.screen, border_color, (x + 1, y + 1, self.tile_size - 2, self.tile_size - 2), 2)
 
     def render_ui(self, level_data):
-        """Render the user interface"""
-        ui_y = self.map_height * self.tile_size + 10
+        """Render the user interface with prominent health/stats in upper left and console at bottom"""
+        # === UPPER LEFT: Health and Key Stats ===
+        # Health bar (larger and more prominent)
+        health_x, health_y = 10, 10
+        health_width, health_height = 250, 25
         
-        # Title
+        # Health background
+        health_bg = pygame.Rect(health_x, health_y, health_width, health_height)
+        pygame.draw.rect(self.screen, (50, 50, 50), health_bg)
+        pygame.draw.rect(self.screen, (255, 255, 255), health_bg, 2)
+        
+        # Health bar fill
+        health_percentage = self.player.health / self.player.max_health
+        health_fill_width = int(health_width * health_percentage)
+        health_fill = pygame.Rect(health_x, health_y, health_fill_width, health_height)
+        
+        # Color based on health level
+        if health_percentage > 0.6:
+            health_color = (0, 255, 0)  # Green
+        elif health_percentage > 0.3:
+            health_color = (255, 255, 0)  # Yellow
+        else:
+            health_color = (255, 0, 0)  # Red
+            
+        pygame.draw.rect(self.screen, health_color, health_fill)
+        
+        # Health text (centered on bar)
+        health_text = f"Health: {self.player.health}/{self.player.max_health}"
+        health_surface = self.font.render(health_text, True, (0, 0, 0))
+        text_rect = health_surface.get_rect(center=(health_x + health_width//2, health_y + health_height//2))
+        self.screen.blit(health_surface, text_rect)
+        
+        # Key stats below health bar
+        stats_y = health_y + health_height + 15
+        key_stats = [
+            f"Level: {self.level_manager.current_level}",
+            f"Steps: {self.player.steps_taken}",
+            f"Treasures: {self.player.treasures_collected}",
+        ]
+        
+        for i, stat in enumerate(key_stats):
+            stat_surface = self.font.render(stat, True, (255, 255, 255))
+            self.screen.blit(stat_surface, (health_x, stats_y + i * 20))
+        
+        # === BOTTOM CENTER: Console Box ===
+        self.render_console()
+        
+        # === UPPER RIGHT: Title ===
         title_color = (255, 255, 255) if not self.game_over else ((0, 255, 0) if self.victory else (255, 0, 0))
         if self.game_over:
             title_text = "VICTORY!" if self.victory else "GAME OVER!"
         else:
-            title_text = f"Dungeon Explorer - Level {self.level_manager.current_level} - {self.current_theme.title()} Theme"
+            title_text = f"Dungeon Explorer - Level {self.level_manager.current_level}"
         
         title_surface = self.title_font.render(title_text, True, title_color)
-        self.screen.blit(title_surface, (10, ui_y))
+        title_rect = title_surface.get_rect(topright=(self.screen_width - 10, 10))
+        self.screen.blit(title_surface, title_rect)
         
-        # Health bar
-        self.render_health_bar(10, ui_y + 30)
+        # === LOWER RIGHT: Minimap ===
+        minimap_x = self.screen_width - 120
+        minimap_y = self.screen_height - 120
+        self.render_minimap(minimap_x, minimap_y, map_size=100)
         
-        # Stats
-        stats_y = ui_y + 60
-        
-        # Count treasures and potions separately for this level
-        treasure_count = sum(1 for c in level_data.collectibles if c.item_type == "treasure")
-        collected_treasures = sum(1 for c in level_data.collectibles if c.item_type == "treasure" and c.collected)
-        potion_count = sum(1 for c in level_data.collectibles if c.item_type == "health_potion" and not c.collected)
-        alive_monsters = sum(1 for m in level_data.monsters if not m.is_dead)
-        
-        stats = [
-            f"Position: ({self.player.x}, {self.player.y})",
-            f"Steps: {self.player.steps_taken}",
-            f"Level {self.level_manager.current_level} Treasures: {collected_treasures}/{treasure_count}",
-            f"Health Potions: {potion_count}",
-            f"Monsters: {alive_monsters}"
-        ]
-        
-        for i, stat in enumerate(stats):
-            text_surface = self.font.render(stat, True, (255, 255, 255))
-            self.screen.blit(text_surface, (10 + i * 150, stats_y))
-        
-        # Controls
-        controls_y = stats_y + 25
+        # === BOTTOM LEFT: Controls ===
+        controls_y = self.screen_height - 120
         controls = [
-            "WASD/Arrows: Move",
-            "F: Attack",
-            "S: Down Stairs",
-            "W: Up Stairs", 
-            "R: New Game"
+            "Arrows: Move/Attack",
+            "PgDn: Down Stairs",
+            "PgUp: Up Stairs",
+            "R: New Game",
+            "G: Toggle Fog"
         ]
         
         for i, control in enumerate(controls):
-            color = (200, 200, 200)
-            if i == 1 and self.waiting_for_direction:  # Highlight attack control when waiting for direction
-                color = (255, 255, 0)
+            color = (180, 180, 180)
             text_surface = self.font.render(control, True, color)
-            self.screen.blit(text_surface, (10 + (i % 3) * 140, controls_y + (i // 3) * 20))
+            self.screen.blit(text_surface, (10, controls_y + i * 18))
+
+    def render_console(self):
+        """Render console messages at bottom center"""
+        if not self.console_buffer:
+            return
+            
+        # Console box dimensions
+        console_width = 400
+        console_height = 120
+        console_x = (self.screen_width - console_width) // 2
+        console_y = self.screen_height - console_height - 10
         
-        # Monster legend
-        legend_y = controls_y + 45
-        legend_text = self.font.render("Monsters: ", True, (255, 255, 255))
-        self.screen.blit(legend_text, (10, legend_y))
+        # Console background
+        console_rect = pygame.Rect(console_x, console_y, console_width, console_height)
+        pygame.draw.rect(self.screen, (20, 20, 20), console_rect)
+        pygame.draw.rect(self.screen, (100, 100, 100), console_rect, 2)
         
-        legend_x = 80
-        for monster_type, color in self.monster_colors.items():
-            # Draw color square
-            color_rect = pygame.Rect(legend_x, legend_y + 2, 12, 12)
-            pygame.draw.rect(self.screen, color, color_rect)
-            pygame.draw.rect(self.screen, (255, 255, 255), color_rect, 1)
-            # Draw label
-            text_surface = self.font.render(monster_type.title(), True, (255, 255, 255))
-            self.screen.blit(text_surface, (legend_x + 16, legend_y))
-            legend_x += 100
+        # Console title
+        title_surface = self.font.render("Console", True, (255, 255, 255))
+        self.screen.blit(title_surface, (console_x + 5, console_y + 5))
         
-        # Minimap
-        minimap_x = self.screen_width - 120
-        minimap_y = ui_y + 5
-        self.render_minimap(minimap_x, minimap_y, 110)
-        
-        minimap_title = self.font.render("Minimap", True, (255, 255, 255))
-        self.screen.blit(minimap_title, (minimap_x + 25, minimap_y - 20))
+        # Console messages
+        message_y = console_y + 25
+        for i, message in enumerate(self.console_buffer[-self.max_console_lines:]):
+            # Truncate long messages
+            if len(message) > 50:
+                message = message[:47] + "..."
+            
+            message_surface = self.font.render(message, True, (200, 200, 200))
+            self.screen.blit(message_surface, (console_x + 5, message_y + i * 18))
     
     def run(self):
         """Main game loop"""
         print("Starting Multi-Level Dungeon Explorer!")
         print("Controls:")
-        print("  WASD or Arrow Keys - Move player")
-        print("  F - Attack (auto-targets single enemy, or choose direction for multiple)")
-        print("  S - Go down stairs (when standing on down stairs)")
-        print("  W - Go up stairs (when standing on up stairs)")
+        print("  Arrow Keys - Move player (attack by moving into monsters)")
+        print("  PgDn - Go down stairs (when standing on down stairs)")
+        print("  PgUp - Go up stairs (when standing on up stairs)")
         print("  R - Generate new game")
         print("  T - Change visual theme")
         print("  G - Toggle fog of war")
@@ -1482,9 +1530,9 @@ class MonsterDungeonGame:
         print("Combat Info:")
         print("  - You start with 100 HP, monsters have 25 HP each")
         print("  - Player attacks: 80% hit chance, 12-20 damage")
-        print("  - Monster attacks: 70% hit chance, 8-15 damage")
+        print("  - Monster attacks: 70% hit chance, 8-15 damage (cardinal only)")
         print("  - Health potions heal 20-40 HP")
-        print("  - F key attacks adjacent enemies automatically")
+        print("  - Attack by moving into monsters with arrow keys")
         
         while self.running:
             self.handle_events()
