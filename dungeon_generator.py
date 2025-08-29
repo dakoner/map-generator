@@ -434,26 +434,46 @@ class DungeonGenerator:
     
     def calculate_line_of_sight(self, player_x: int, player_y: int, 
                                sight_range: int = 8, return_rays: bool = False) -> set:
-        """Calculate all positions visible from player position using ray casting"""
+        """Calculate all positions visible from player position using comprehensive grid checking"""
         visible_positions = set()
         visible_positions.add((player_x, player_y))
         ray_paths = []
         
-        # Cast rays in multiple directions
-        for angle in range(0, 360, 2):  # Every 2 degrees for good coverage
-            dx = round(sight_range * 
-                      __import__('math').cos(__import__('math').radians(angle)))
-            dy = round(sight_range * 
-                      __import__('math').sin(__import__('math').radians(angle)))
-            
-            # Use Bresenham's line algorithm to trace the ray
-            ray_points = self._bresenham_line(player_x, player_y, 
-                                           player_x + dx, player_y + dy)
-            visible_positions.update(ray_points)
-            
-            # Store the ray path if requested
-            if return_rays:
-                ray_paths.append(ray_points)
+        # Check every cell within the sight range
+        for dy in range(-sight_range, sight_range + 1):
+            for dx in range(-sight_range, sight_range + 1):
+                target_x = player_x + dx
+                target_y = player_y + dy
+                
+                # Skip the player's position (already added)
+                if dx == 0 and dy == 0:
+                    continue
+                
+                # Check if within circular sight range
+                distance = (dx * dx + dy * dy) ** 0.5
+                if distance <= sight_range:
+                    # Cast a ray to this specific cell
+                    ray_points = self._bresenham_line(player_x, player_y, target_x, target_y)
+                    
+                    # Check if we can see this cell (ray doesn't hit a blocking tile before reaching it)
+                    can_see = False
+                    for i, (x, y) in enumerate(ray_points):
+                        if 0 <= x < self.width and 0 <= y < self.height:
+                            if x == target_x and y == target_y:
+                                # We reached the target cell
+                                visible_positions.add((x, y))
+                                can_see = True
+                                break
+                            elif self.blocks_line_of_sight(x, y) and (x != player_x or y != player_y):
+                                # Hit a blocking tile before reaching target
+                                break
+                            else:
+                                # This cell is visible along the path
+                                visible_positions.add((x, y))
+                    
+                    # Store the ray path if requested and if we can see the target
+                    if return_rays and can_see:
+                        ray_paths.append(ray_points)
         
         if return_rays:
             return visible_positions, ray_paths

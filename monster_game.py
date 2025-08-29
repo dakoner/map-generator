@@ -570,6 +570,8 @@ class MonsterDungeonGame:
     
     def generate_new_dungeon(self):
         """Generate a completely new set of levels (for R key)"""
+        # Clear fog visually before generating new dungeon
+        self.clear_fog_of_war()
         self.level_manager = LevelManager(self.map_width, self.map_height)
         self.visited_cells = set()
         self.last_seen = {}
@@ -720,32 +722,22 @@ class MonsterDungeonGame:
         new_pos = self.level_manager.change_level(direction, (self.player.x, self.player.y))
         
         if new_pos:
-            # Save current level's fog of war data
-            current_data = self.get_current_level_data()
-            current_data.visited_cells = self.visited_cells.copy()
-            current_data.last_seen = self.last_seen.copy()
-            
             # Move player to new level
             self.player.x, self.player.y = new_pos
             
-            # Get new level data
-            new_data = self.get_current_level_data()
+            # Completely clear fog of war state and screen for transition
+            self.clear_fog_of_war()
             
-            # Clear screen completely for level transition
-            self.screen.fill(self.colors["background"])
-            pygame.display.flip()
-            
-            # Load fog of war data for new level
-            # If this is a new level, start with empty fog of war
-            if not hasattr(new_data, 'visited_cells') or not new_data.visited_cells:
-                self.visited_cells = set()
-                self.last_seen = {}
-            else:
-                self.visited_cells = new_data.visited_cells.copy()
-                self.last_seen = new_data.last_seen.copy()
+            # Reset fog of war data - start fresh on each level
+            self.visited_cells = set()
+            self.last_seen = {}
             
             # Update line of sight for new level (this will populate initial visibility)
             self.update_line_of_sight()
+            
+            # Force a complete re-render of the new level
+            self.render()
+            pygame.display.flip()
             
             print(f"You went {direction} to level {self.level_manager.current_level}")
         else:
@@ -931,9 +923,9 @@ class MonsterDungeonGame:
         ray_surface.fill((0, 0, 0))  # Fill with black (transparent background)
         ray_surface.set_colorkey((0, 0, 0))  # Make black transparent
         
-        # Draw each ray path
-        for ray_path in ray_paths:
-            if len(ray_path) > 1:  # Need at least 2 points to draw a line
+        # Draw each ray path (show every 3rd ray to reduce visual clutter)
+        for i, ray_path in enumerate(ray_paths):
+            if i % 3 == 0 and len(ray_path) > 1:  # Only show every 3rd ray
                 points = []
                 for x, y in ray_path:
                     # Convert to screen coordinates (center of tile)
@@ -947,6 +939,16 @@ class MonsterDungeonGame:
         
         # Blit the transparent ray surface onto the main screen
         self.screen.blit(ray_surface, (0, 0))
+    
+    def clear_fog_of_war(self):
+        """Completely clear fog of war state"""
+        self.visited_cells = set()
+        self.last_seen = {}
+        
+        # Clear screen multiple times to ensure any lingering fog artifacts are gone
+        for _ in range(2):
+            self.screen.fill(self.colors["background"])
+            pygame.display.flip()
 
     def render(self):
         """Render the game with fog of war"""
