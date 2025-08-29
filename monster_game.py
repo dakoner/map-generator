@@ -1100,18 +1100,12 @@ class MonsterDungeonGame:
                 monster_x = monster.x * self.tile_size
                 monster_y = monster.y * self.tile_size
                 
-                # Use sprite if available, otherwise fallback to colored rectangle
+                # Use sprite if available, otherwise fallback to detailed drawing
                 if self.sprites.get('monster') is not None:
                     self.screen.blit(self.sprites['monster'], (monster_x, monster_y))
                 else:
-                    # Fallback to original rectangle drawing
-                    monster_rect = pygame.Rect(
-                        monster_x + 2, monster_y + 2,
-                        self.tile_size - 4, self.tile_size - 4
-                    )
-                    monster_color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
-                    pygame.draw.rect(self.screen, monster_color, monster_rect)
-                    pygame.draw.rect(self.screen, (0, 0, 0), monster_rect, 2)
+                    # Enhanced monster sprites based on type
+                    self.draw_monster_sprite(monster, monster_x, monster_y)
                 
                 # Draw aggression indicator
                 if monster.aggressive:
@@ -1137,25 +1131,18 @@ class MonsterDungeonGame:
             player_x = self.player.x * self.tile_size
             player_y = self.player.y * self.tile_size
             
-            # Use sprite if available, otherwise fallback to circle
+            # Use sprite if available, otherwise fallback to detailed drawing
             if self.sprites.get('player') is not None:
                 self.screen.blit(self.sprites['player'], (player_x, player_y))
                 
                 # Draw border if waiting for direction input
                 if self.waiting_for_direction:
-                    pygame.draw.rect(self.screen, (255, 255, 0), 
-                                   (player_x, player_y, self.tile_size, self.tile_size), 2)
+                    pygame.draw.rect(self.screen, (255, 255, 0),
+                                    (player_x, player_y, self.tile_size, 
+                                     self.tile_size), 2)
             else:
-                # Fallback to original circle drawing
-                player_rect = pygame.Rect(
-                    player_x + 2, player_y + 2,
-                    self.tile_size - 4, self.tile_size - 4
-                )
-                pygame.draw.ellipse(self.screen, self.colors["player"], player_rect)
-                
-                # Change border color if waiting for direction input
-                border_color = (255, 255, 0) if self.waiting_for_direction else self.colors["player_border"]
-                pygame.draw.ellipse(self.screen, border_color, player_rect, 2)
+                # Enhanced player sprite
+                self.draw_player_sprite(player_x, player_y)
             
             # Draw attack cooldown indicator
             if self.player.attack_cooldown > 0:
@@ -1190,28 +1177,203 @@ class MonsterDungeonGame:
             return self.colors["background"]
     
     def draw_collectible(self, collectible, normal=True):
-        """Draw a collectible item, optionally darkened"""
-        collectible_rect = pygame.Rect(
-            collectible.x * self.tile_size + 3,
-            collectible.y * self.tile_size + 3,
-            self.tile_size - 6,
-            self.tile_size - 6
-        )
-        
-        # Choose color based on item type
-        if collectible.item_type == "health_potion":
-            color = self.colors["health_potion"]
-        else:  # treasure
-            color = self.colors["treasure"]
-        
-        # Darken if not currently visible
-        if not normal:
-            color = tuple(c // 3 for c in color)
-            
-        pygame.draw.ellipse(self.screen, color, collectible_rect)
-        border_color = (255, 255, 255) if normal else (85, 85, 85)
-        pygame.draw.ellipse(self.screen, border_color, collectible_rect, 2)
+        """Draw a collectible item with enhanced sprites"""
+        self.draw_collectible_sprite(collectible, normal)
     
+    def draw_collectible_sprite(self, collectible, normal=True):
+        """Draw enhanced collectible sprites"""
+        x = collectible.x * self.tile_size
+        y = collectible.y * self.tile_size
+        center_x = x + self.tile_size // 2
+        center_y = y + self.tile_size // 2
+        
+        if collectible.item_type == "health_potion":
+            # Draw a potion bottle shape
+            if normal:
+                base_color = self.colors["health_potion"]
+                border_color = (255, 255, 255)
+            else:
+                base_color = tuple(c // 3 for c in self.colors["health_potion"])
+                border_color = (85, 85, 85)
+            
+            # Bottle body (rectangle)
+            bottle_rect = pygame.Rect(center_x - 6, center_y - 4, 12, 12)
+            pygame.draw.rect(self.screen, base_color, bottle_rect)
+            pygame.draw.rect(self.screen, (255, 255, 255) if normal else (85, 85, 85), bottle_rect, 1)
+            
+            # Bottle neck (smaller rectangle)
+            neck_rect = pygame.Rect(center_x - 3, center_y - 8, 6, 4)
+            pygame.draw.rect(self.screen, base_color, neck_rect)
+            pygame.draw.rect(self.screen, (255, 255, 255) if normal else (85, 85, 85), neck_rect, 1)
+            
+            # Cork (small circle)
+            cork_color = (139, 69, 19) if normal else tuple(c // 3 for c in (139, 69, 19))
+            pygame.draw.circle(self.screen, cork_color, (center_x, center_y - 9), 2)
+            
+            # Liquid bubble effect
+            if normal:
+                pygame.draw.circle(self.screen, (255, 255, 255), (center_x - 2, center_y - 1), 1)
+                
+        else:  # treasure
+            # Draw a treasure chest or coin
+            base_color = self.colors["treasure"] if normal else tuple(c // 3 for c in self.colors["treasure"])
+            
+            # Coin shape (circle with inner details)
+            pygame.draw.circle(self.screen, base_color, (center_x, center_y), 8)
+            pygame.draw.circle(self.screen, (255, 255, 255) if normal else (85, 85, 85), (center_x, center_y), 8, 2)
+            
+            # Inner circle for coin detail
+            inner_color = tuple(min(255, c + 40) for c in base_color) if normal else base_color
+            pygame.draw.circle(self.screen, inner_color, (center_x, center_y), 5)
+            pygame.draw.circle(self.screen, base_color, (center_x, center_y), 5, 1)
+            
+            # $ symbol or gem effect
+            if normal:
+                # Small highlight to make it sparkle
+                pygame.draw.circle(self.screen, (255, 255, 255), (center_x - 2, center_y - 2), 1)
+
+    def draw_monster_sprite(self, monster, x, y):
+        """Draw enhanced monster sprites based on type"""
+        center_x = x + self.tile_size // 2
+        center_y = y + self.tile_size // 2
+        base_color = self.monster_colors.get(monster.monster_type, (255, 0, 255))
+        
+        if monster.monster_type == "goblin":
+            # Small green humanoid with pointed ears
+            # Body (oval)
+            body_rect = pygame.Rect(center_x - 6, center_y - 2, 12, 10)
+            pygame.draw.ellipse(self.screen, base_color, body_rect)
+            
+            # Head (circle)
+            pygame.draw.circle(self.screen, base_color, (center_x, center_y - 6), 5)
+            
+            # Ears (triangles)
+            ear_points_left = [(center_x - 7, center_y - 6), (center_x - 4, center_y - 9), (center_x - 4, center_y - 3)]
+            ear_points_right = [(center_x + 7, center_y - 6), (center_x + 4, center_y - 9), (center_x + 4, center_y - 3)]
+            pygame.draw.polygon(self.screen, base_color, ear_points_left)
+            pygame.draw.polygon(self.screen, base_color, ear_points_right)
+            
+            # Eyes (red dots)
+            pygame.draw.circle(self.screen, (255, 0, 0), (center_x - 2, center_y - 6), 1)
+            pygame.draw.circle(self.screen, (255, 0, 0), (center_x + 2, center_y - 6), 1)
+            
+        elif monster.monster_type == "orc":
+            # Larger, bulkier humanoid
+            # Body (larger rectangle)
+            body_rect = pygame.Rect(center_x - 7, center_y - 3, 14, 12)
+            pygame.draw.rect(self.screen, base_color, body_rect)
+            
+            # Head (larger circle)
+            pygame.draw.circle(self.screen, base_color, (center_x, center_y - 7), 6)
+            
+            # Tusks (white triangles)
+            tusk_left = [(center_x - 3, center_y - 4), (center_x - 2, center_y - 7), (center_x - 1, center_y - 4)]
+            tusk_right = [(center_x + 3, center_y - 4), (center_x + 2, center_y - 7), (center_x + 1, center_y - 4)]
+            pygame.draw.polygon(self.screen, (255, 255, 255), tusk_left)
+            pygame.draw.polygon(self.screen, (255, 255, 255), tusk_right)
+            
+            # Eyes (red dots)
+            pygame.draw.circle(self.screen, (255, 0, 0), (center_x - 2, center_y - 7), 1)
+            pygame.draw.circle(self.screen, (255, 0, 0), (center_x + 2, center_y - 7), 1)
+            
+        elif monster.monster_type == "skeleton":
+            # Bone-white skeletal figure
+            bone_color = (240, 240, 220)
+            
+            # Skull (circle)
+            pygame.draw.circle(self.screen, bone_color, (center_x, center_y - 6), 5)
+            pygame.draw.circle(self.screen, (0, 0, 0), (center_x, center_y - 6), 5, 1)
+            
+            # Eye sockets (black circles)
+            pygame.draw.circle(self.screen, (0, 0, 0), (center_x - 2, center_y - 6), 1)
+            pygame.draw.circle(self.screen, (0, 0, 0), (center_x + 2, center_y - 6), 1)
+            
+            # Rib cage (lines)
+            for i in range(3):
+                y_pos = center_y - 2 + i * 2
+                pygame.draw.line(self.screen, bone_color, (center_x - 4, y_pos), (center_x + 4, y_pos), 1)
+            
+            # Arms (lines)
+            pygame.draw.line(self.screen, bone_color, (center_x - 4, center_y - 2), (center_x - 7, center_y + 2), 2)
+            pygame.draw.line(self.screen, bone_color, (center_x + 4, center_y - 2), (center_x + 7, center_y + 2), 2)
+            
+            # Legs (lines)
+            pygame.draw.line(self.screen, bone_color, (center_x - 2, center_y + 4), (center_x - 4, center_y + 8), 2)
+            pygame.draw.line(self.screen, bone_color, (center_x + 2, center_y + 4), (center_x + 4, center_y + 8), 2)
+            
+        elif monster.monster_type == "spider":
+            # Spider with 8 legs
+            # Body (oval)
+            body_rect = pygame.Rect(center_x - 4, center_y - 2, 8, 6)
+            pygame.draw.ellipse(self.screen, base_color, body_rect)
+            
+            # Head (smaller circle)
+            pygame.draw.circle(self.screen, base_color, (center_x, center_y - 4), 3)
+            
+            # 8 legs (4 on each side)
+            leg_color = tuple(max(0, c - 40) for c in base_color)
+            for i in range(4):
+                # Left side legs
+                start_x = center_x - 4
+                start_y = center_y - 1 + i
+                end_x = center_x - 8
+                end_y = center_y - 2 + i * 1.5
+                pygame.draw.line(self.screen, leg_color, (start_x, start_y), (end_x, end_y), 1)
+                
+                # Right side legs
+                start_x = center_x + 4
+                end_x = center_x + 8
+                pygame.draw.line(self.screen, leg_color, (start_x, start_y), (end_x, end_y), 1)
+            
+            # Eyes (multiple red dots)
+            pygame.draw.circle(self.screen, (255, 0, 0), (center_x - 1, center_y - 4), 1)
+            pygame.draw.circle(self.screen, (255, 0, 0), (center_x + 1, center_y - 4), 1)
+            pygame.draw.circle(self.screen, (150, 0, 0), (center_x - 2, center_y - 3), 1)
+            pygame.draw.circle(self.screen, (150, 0, 0), (center_x + 2, center_y - 3), 1)
+        
+        # Draw black border around monster
+        pygame.draw.rect(self.screen, (0, 0, 0), (x + 1, y + 1, self.tile_size - 2, self.tile_size - 2), 1)
+
+    def draw_player_sprite(self, x, y):
+        """Draw enhanced player sprite"""
+        center_x = x + self.tile_size // 2
+        center_y = y + self.tile_size // 2
+        
+        # Body (armor - rectangle)
+        armor_color = self.colors["player"]
+        body_rect = pygame.Rect(center_x - 5, center_y - 2, 10, 10)
+        pygame.draw.rect(self.screen, armor_color, body_rect)
+        
+        # Head (circle)
+        skin_color = (255, 220, 177)  # Flesh tone
+        pygame.draw.circle(self.screen, skin_color, (center_x, center_y - 6), 4)
+        
+        # Helmet (partial circle on top)
+        helmet_color = tuple(max(0, c - 30) for c in armor_color)
+        helmet_rect = pygame.Rect(center_x - 4, center_y - 10, 8, 6)
+        pygame.draw.ellipse(self.screen, helmet_color, helmet_rect)
+        
+        # Shield (left side)
+        shield_color = (150, 150, 150)
+        shield_rect = pygame.Rect(center_x - 8, center_y - 1, 3, 6)
+        pygame.draw.rect(self.screen, shield_color, shield_rect)
+        pygame.draw.rect(self.screen, (100, 100, 100), shield_rect, 1)
+        
+        # Sword (right side)
+        sword_color = (192, 192, 192)  # Silver
+        sword_handle = pygame.Rect(center_x + 6, center_y + 1, 2, 4)
+        sword_blade = pygame.Rect(center_x + 6, center_y - 5, 2, 6)
+        pygame.draw.rect(self.screen, (139, 69, 19), sword_handle)  # Brown handle
+        pygame.draw.rect(self.screen, sword_color, sword_blade)
+        
+        # Eyes
+        pygame.draw.circle(self.screen, (0, 0, 0), (center_x - 1, center_y - 6), 1)
+        pygame.draw.circle(self.screen, (0, 0, 0), (center_x + 1, center_y - 6), 1)
+        
+        # Change border color if waiting for direction input
+        border_color = (255, 255, 0) if self.waiting_for_direction else self.colors["player_border"]
+        pygame.draw.rect(self.screen, border_color, (x + 1, y + 1, self.tile_size - 2, self.tile_size - 2), 2)
+
     def render_ui(self, level_data):
         """Render the user interface"""
         ui_y = self.map_height * self.tile_size + 10
